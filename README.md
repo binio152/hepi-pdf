@@ -220,3 +220,7 @@ Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. 
 
 - 24 kiểm thử mục tiêu đạt, gồm chuỗi PDF 6 trang: xoay/cắt/chú thích/đánh số/dấu chìm → tách và tạm dừng → đổi thứ tự, phạm vi và xuất TXT → tách PDF lần nữa. Đọc lại từng nhãn trang, hình học và SHA nguồn; không dùng phần từ bản thảo cũ.
 - Dùng các fixture nhỏ và tái sử dụng kết quả benchmark lớn V0.10.11. Không lặp OCR 350 trang hay bộ stress không liên quan.
+
+## V1.0.0
+
+Chốt hai vòng QA cuối. Xem [QA-V1.0.md](QA-V1.0.md) và [QA-0.10.11.md](QA-0.10.11.md).
