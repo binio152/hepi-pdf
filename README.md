@@ -191,3 +191,10 @@ Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. 
 - PDF đã che: xác nhận một lần đã rà toàn bộ tài liệu; tự xử lý từng đoạn với đúng kế hoạch. Tạm dừng/tiếp tục cùng bản thảo và kết quả dò không hỏi lại; thay đổi vùng che/kế hoạch hoặc khôi phục sau reload cần rà/xác nhận, đoạn lưu khác kế hoạch không bị tự ghi đè. Tài liệu vượt ngân sách ghép giữ các đoạn đã xác minh riêng.
 - Popup tiến trình trên PC/toàn màn hình trên mobile, hiển thị số trang đã xác minh, chuẩn bị đầu ra, dừng/tiếp tục và tải lại. Không thêm cache trang hay chạy ngầm.
 - Tối ưu xuất tổng bằng một giao dịch khóa dữ liệu đã xác minh, ghi văn bản nhỏ và nhóm lệnh ghi ZIP trong bộ đệm tạm 256 KiB (ngoài khối đầu vào hiện tại). Giữ kiểm hash và ngân sách RAM. [So sánh benchmark trước/sau](BENCHMARK-0.10.9.md).
+
+## V0.10.10 — một trình chỉnh sửa thống nhất
+
+- Các lối tắt thường trên trang chủ mở cùng Workspace với nhóm thao tác được chọn sẵn. PC/mobile có cùng tính năng, không còn tạo trình chỉnh sửa rút gọn. Kéo thả hay chọn nhiều PDF cũng vào Workspace; hủy chọn tệp không rời trang chủ.
+- Quy trình nhanh chạy thẳng từ thiết lập; tab xem lại là tùy chọn. Các xác nhận liên quan đến vùng che, thay bản thảo và loại bỏ dữ liệu vẫn giữ.
+- Chia toàn bộ PDF tự tạo các phần và ZIP với luồng tiến trình chung; hỗ trợ bản thảo đã chỉnh sửa trong giới hạn bộ nhớ. Khi vượt ngân sách, vẫn có thể chọn trang hoặc tách từng phần an toàn. Tác vụ hàng loạt nhiều tệp và phục hồi công việc lớn giữ không gian riêng.
+- Lối tắt Trang nâng cao / Tài liệu & dữ liệu mở PDF làm bản thảo trước, đi vào tiện ích tương ứng và quay lại đúng Workspace. Không lưu tệp gốc khi khôi phục qua tải lại.

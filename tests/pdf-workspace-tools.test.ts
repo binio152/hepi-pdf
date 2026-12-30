@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {workspaceExtraGroups,workspaceExtraAction,workspaceOutputModes,isWorkspaceOutputMode,isImageInput} from '../src/pdf-workspace-tools.ts';
+import {workspaceExtraGroups,workspaceExtraAction,workspaceOutputModes,isWorkspaceOutputMode,isImageInput,workspaceEntryPlan,type WorkspaceEntryMode} from '../src/pdf-workspace-tools.ts';
 import {PDFDocument,StandardFonts} from 'pdf-lib';
 import {createCanvas} from '@napi-rs/canvas';
 import {imageToPdf,assemblePdf,inspectPdf,extractPages,applyOverlays} from '../src/pdf-engine.ts';
@@ -27,4 +27,17 @@ test('existing image conversion + page assembly and split preserve edited source
  assert.equal((await inspectPdf(current)).length,3);assert.equal((await inspectPdf(images)).length,1);
  const split=await extractPages(current,[1,2]);assert.equal((await inspectPdf(split)).length,2);
  assert.deepEqual(annotated,before);assert.deepEqual(originalBytes,baseline);
+});
+
+test('every home tool targets the same full workspace before file selection',()=>{
+ const modes:WorkspaceEntryMode[]=['edit','merge','organize','split','images','toimage','textout','compress','numbers','watermark','ocr','phone','crop','search','workflow'];
+ for(const mode of modes){
+  const plan=workspaceEntryPlan(mode);
+  assert.equal(plan.workspace,true);assert.equal(plan.mode,mode);assert.equal(plan.openTools,true);
+  assert.equal(plan.multiple,mode==='merge'||mode==='images');
+  assert.equal(plan.accept,mode==='images'?'image/png,image/jpeg':'application/pdf,.pdf');
+ }
+ assert.deepEqual(workspaceEntryPlan('edit',true),{mode:'edit',workspace:true,accept:'application/pdf,.pdf',multiple:true,openTools:false,utility:null});
+ assert.equal(workspaceEntryPlan('organize',false,'pages').utility,'pages');
+ assert.equal(workspaceEntryPlan('workflow',false,'documents').utility,'documents');
 });

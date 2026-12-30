@@ -8,12 +8,15 @@ export function automaticStageKind(r:AutoStageRequest):LargeKind|null{
  const constrained=r.device.mobile||(r.device.memory??8)<=4;
  const large=r.pages>(constrained?40:75)||r.bytes>(constrained?32:64)*MiB;
  if(r.mode==='toimage')return 'pdf-images';
+ // Explicit split-all automatically produces every part even for a small PDF.
+ // Keep the conservative original-source memory cap; edited page plans use
+ // the existing copy safety checks rather than replaying raw source pages.
+ if(r.mode==='split'&&r.splitMode==='chunks'&&r.bytes<=(constrained?40:100)*MiB&&r.pages<=(constrained?500:1500))return 'native-split';
  if(!large)return null;
  if(r.mode==='ocr'&&r.format==='txt')return 'ocr-txt';
  if(r.mode==='textout'&&r.format==='txt')return 'native-txt';
  if(r.mode==='compress'&&['low','medium','high','scan'].includes(r.compression??''))return 'raster-pdf';
  if(r.mode==='images'&&r.compression==='scan')return 'raster-pdf';
- if(r.mode==='split'&&r.splitMode==='chunks'&&r.pristineNative&&r.bytes<=(constrained?40:100)*MiB)return 'native-split';
  return null;
 }
 export function automaticSecureStage(bytes:number,pages:number,device:DeviceBudget){

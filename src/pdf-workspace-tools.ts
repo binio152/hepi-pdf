@@ -20,3 +20,8 @@ export function workspaceExtraAction(next:string,context:{busy:boolean;cropPendi
 export function isImageInput(selectedMode:string,append:boolean,appendImages:boolean){
  return append?appendImages:selectedMode==='images'
 }
+
+/** All normal home actions open the same complete editor. Viewport size is
+ * deliberately not part of this routing policy; it controls layout only. */
+export type WorkspaceEntryMode='edit'|'merge'|'organize'|'split'|'images'|'toimage'|'textout'|'compress'|'numbers'|'watermark'|'ocr'|'phone'|'crop'|'search'|'workflow';
+export function workspaceEntryPlan(mode:WorkspaceEntryMode,mainImport=false,utility?:'pages'|'documents'){return {mode,workspace:true as const,accept:mode==='images'?'image/png,image/jpeg':'application/pdf,.pdf',multiple:!utility&&(mainImport||mode==='merge'||mode==='images'),openTools:!mainImport,utility:utility??null}}

@@ -13,7 +13,7 @@ test('large eligible operations select staged processing, small and whole-docume
  assert.equal(automaticStageKind({...base,mode:'images',compression:'scan'}),'raster-pdf');
  assert.equal(automaticStageKind({...base,mode:'split',splitMode:'chunks',pristineNative:true}),'native-split');
  assert.equal(automaticStageKind({...base,mode:'toimage',pages:1}),'pdf-images');
- for(const r of [{mode:'ocr',format:'searchable'},{mode:'textout',format:'docx'},{mode:'compress',compression:'structure'},{mode:'split',splitMode:'chunks',pristineNative:false},{mode:'workflow'},{mode:'merge'}])assert.equal(automaticStageKind({...base,...r}),null);
+ for(const r of [{mode:'ocr',format:'searchable'},{mode:'textout',format:'docx'},{mode:'compress',compression:'structure'},{mode:'workflow'},{mode:'merge'}])assert.equal(automaticStageKind({...base,...r}),null);
 });
 test('large security jobs choose automatic review plan by device, never bypass review',()=>{
  assert(automaticSecureStage(base.bytes,350,base.device));
@@ -27,4 +27,16 @@ test('automatic draft job flags previous option or operation without treating it
  assert(!savedLargeJobPresentation(job,hash,'ocr-txt',draft,'jpeg',{language:'vie',enhance:'contrast'}).oldResult);
  assert(savedLargeJobPresentation(job,hash,'ocr-txt',draft,'jpeg',{language:'eng',enhance:'contrast'}).oldResult);
  assert(savedLargeJobPresentation({...job,kind:'native-txt'},hash,'ocr-txt',draft).mismatched);
+});
+
+test('explicit split-all works for small and edited drafts and respects memory/page caps',()=>{
+ for(const mobile of [true,false])for(const pristineNative of [true,false]){
+  const r={...base,mode:'split',splitMode:'chunks',device:{mobile,memory:6},pristineNative};
+  assert.equal(automaticStageKind({...r,pages:3}),'native-split');
+  assert.equal(automaticStageKind(r),'native-split');
+  assert.equal(automaticStageKind({...r,splitMode:'range'}),null);
+  assert.equal(automaticStageKind({...r,bytes:101*1024*1024}),null);
+  assert.equal(automaticStageKind({...r,pages:1501}),null);
+ }
+ assert.equal(automaticStageKind({...base,mode:'split',splitMode:'chunks',pages:501}),null);
 });
