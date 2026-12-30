@@ -1,0 +1,42 @@
+import {PDFDocument,StandardFonts,degrees} from 'pdf-lib';
+import {openPdf,renderPdfPage,extractPdfText,exportPdfPageImage,compressPdfRaster} from '../src/pdf-render.ts';
+import {ocrPdfText} from '../src/pdf-ocr.ts';
+const assert=(condition:unknown,message:string)=>{if(!condition)throw Error(message)};
+const status=document.querySelector('#status')!;
+async function main(){
+ const source=await PDFDocument.create(),font=await source.embedFont(StandardFonts.Helvetica);
+ const first=source.addPage([612,792]);first.drawText('HEPI PDF HELLO WORLD',{x:70,y:700,size:30,font});first.drawText('Second line',{x:70,y:650,size:22,font});
+ const rotated=source.addPage([400,600]);rotated.setRotation(degrees(90));rotated.drawText('ROTATED PAGE',{x:40,y:550,size:24,font});
+ const scan=document.createElement('canvas');scan.width=1200;scan.height=340;const ctx=scan.getContext('2d')!;
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,1200,340);ctx.fillStyle='#000';ctx.font='bold 62px Arial, sans-serif';ctx.fillText('HELLO HEPI PDF',55,125);ctx.fillText('Xin chào Việt Nam',55,240);
+ const blob=await new Promise<Blob>((resolve,reject)=>scan.toBlob(value=>value?resolve(value):reject(Error('canvas')),'image/png'));
+ const embedded=await source.embedPng(await blob.arrayBuffer()),third=source.addPage([600,170]);third.drawImage(embedded,{x:0,y:0,width:600,height:170});
+ const bytes=await source.save(),inputSize=bytes.byteLength,doc=await openPdf(bytes);
+ assert(bytes.byteLength===inputSize,'original bytes detached');assert(doc.numPages===3,'page count');
+ const canvas=document.querySelector<HTMLCanvasElement>('#preview')!;
+ const rendered=await renderPdfPage(doc,0,canvas,{scale:2,maxWidth:300,maxHeight:400,maxPixels:90000});
+ assert(rendered.width*rendered.height<=90000&&rendered.width<=300,'canvas bound');
+ const rot=await renderPdfPage(doc,1,canvas,{scale:1,rotation:90});assert(rot.pageWidth===400&&rot.pageHeight===600,'relative rotation');
+ const competing=await Promise.allSettled([renderPdfPage(doc,0,canvas,{scale:2}),renderPdfPage(doc,2,canvas,{scale:1})]);
+ assert(competing[0].status==='rejected'&&(competing[0].reason as Error).name==='AbortError','superseded render cancellation');assert(competing[1].status==='fulfilled','replacement render');
+ const png=await exportPdfPageImage(doc,0,{format:'png',maxWidth:600}),jpg=await exportPdfPageImage(doc,0,{format:'jpeg',quality:.75,maxWidth:600});
+ const pngBytes=new Uint8Array(await png.arrayBuffer()),jpgBytes=new Uint8Array(await jpg.arrayBuffer());
+ assert(png.type==='image/png'&&pngBytes[0]===137&&pngBytes[1]===80,'PNG bytes');assert(jpg.type==='image/jpeg'&&jpgBytes[0]===255&&jpgBytes[1]===216,'JPEG bytes');
+ const text=await extractPdfText(doc);assert(text.includes('HEPI PDF HELLO WORLD')&&text.includes('Second line')&&text.includes('ROTATED PAGE'),'PDF text');
+ const raster=await compressPdfRaster(bytes,{scale:1.1,quality:.7});
+ const rasterDoc=await openPdf(raster.bytes);assert(rasterDoc.numPages===3,'raster pages');const rasterText=await extractPdfText(rasterDoc);assert(!rasterText.trim()&&raster.imageOnly,'raster text lost');assert(raster.originalBytes===inputSize&&raster.outputBytes===raster.bytes.byteLength,'size compare');
+ const rasterRot=await rasterDoc.getPage(2),rasterSize=rasterRot.getViewport({scale:1});assert(rasterSize.width===600&&rasterSize.height===400,'raster orientation');
+ await rasterDoc.destroy();
+ status.textContent='PDF render/exports pass; starting lazy OCR';console.info('QA_OCR_START');
+ const progress:string[]=[];
+ const ocr=await ocrPdfText(doc,{language:'eng+vie',pages:[2],onStatus:(s)=>{if(progress[progress.length-1]!==s)progress.push(s)}});
+ assert(ocr.toUpperCase().includes('HELLO HEPI PDF'),'OCR English: '+ocr);
+ assert(ocr.normalize('NFD').replace(/\p{Diacritic}/gu,'').toUpperCase().includes('VIET NAM'),'OCR Vietnamese words: '+ocr);
+ const ocrVie=await ocrPdfText(doc,{language:'vie',pages:[2]});assert(ocrVie.normalize('NFD').replace(/\p{Diacritic}/gu,'').toUpperCase().includes('VIET NAM'),'Vietnamese model OCR: '+ocrVie);
+ const controller=new AbortController();let aborted=false;
+ try{await ocrPdfText(doc,{language:'eng',pages:[2],signal:controller.signal,onStatus:(s)=>{if(s==='recognizing text')controller.abort()}})}catch(error){aborted=error instanceof DOMException&&error.name==='AbortError'}
+ assert(aborted,'OCR cancel');await doc.destroy();
+ const result={status:'PASS',pageCount:3,canvas:[rendered.width,rendered.height],rotation:[rot.pageWidth,rot.pageHeight],originalBytes:inputSize,rasterBytes:raster.outputBytes,rasterSmaller:raster.smaller,pngBytes:png.size,jpegBytes:jpg.size,text,ocr,ocrVie,ocrCancelled:aborted,progress};
+ status.textContent=JSON.stringify(result,null,2);document.documentElement.dataset.qa='pass';
+}
+main().catch(error=>{status.textContent=String(error?.stack??error);document.documentElement.dataset.qa='fail';console.error(error)});

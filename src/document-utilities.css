@@ -1,0 +1,59 @@
+/* Local document utilities: independent workspace, no editor style changes. */
+.du-page{min-height:100dvh;padding:clamp(16px,3vw,40px);color:var(--ink,#253047);background:var(--bg,#f7f8fb);font-family:inherit;box-sizing:border-box}
+.du-page *{box-sizing:border-box}
+.du-header,.du-shell{max-width:1040px;margin:0 auto}
+.du-header{display:flex;align-items:center;gap:18px;margin-bottom:22px}
+.du-header h1{font-size:clamp(24px,3.7vw,36px);margin:2px 0 0;line-height:1.2;color:var(--ink,#253047)}
+.du-kicker{font-size:12px;font-weight:750;letter-spacing:.07em;color:var(--muted);margin:0}
+.du-page button,.du-page input,.du-page select,.du-page textarea{font:inherit}
+.du-page button{min-height:44px;padding:10px 14px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);cursor:pointer;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-align:center}
+.du-page button:disabled{opacity:.45;cursor:not-allowed}
+.du-page button:focus-visible,.du-page input:focus-visible,.du-page select:focus-visible,.du-page textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.du-page .du-primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.du-intro{display:flex;align-items:flex-start;gap:9px;padding:14px;border:1px solid var(--line);background:var(--accent-soft);border-radius:12px;color:var(--ink);margin-bottom:15px}
+.du-intro svg{flex:0 0 auto;margin-top:1px}.du-intro p{margin:0;line-height:1.5;font-size:14px}
+.du-filebox,.du-card{padding:16px;border-radius:12px;background:var(--surface);border:1px solid var(--line);min-width:0}
+.du-filebox{margin-bottom:14px}
+.du-filebox label,.du-file-second{display:grid;gap:8px;min-width:0}
+.du-page input[type=file]{max-width:100%;min-height:44px;color:var(--ink);overflow:hidden}
+.du-filename{margin:7px 0 0;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.du-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.du-tabs button{flex:1 1 145px;min-width:0;padding:9px 12px;font-size:14px}
+.du-tabs button[aria-selected=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.du-panel,.du-grid{display:grid;gap:14px;min-width:0}
+.du-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
+.du-card{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.du-card-title{display:flex;gap:10px;align-items:flex-start;width:100%;min-width:0}
+.du-card-icon{width:40px;height:40px;flex:0 0 40px;border-radius:9px;background:var(--accent-soft);display:grid;place-items:center;color:var(--accent)}
+.du-card h3{font-size:18px;line-height:1.3;margin:1px 0 4px}
+.du-card-title p{color:var(--muted);font-size:14px;line-height:1.5;margin:0;max-width:60ch}
+.du-meta-grid,.du-fields{display:grid;gap:12px;width:100%;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
+.du-fields{max-height:420px;overflow:auto;padding:3px}
+.du-field,.du-meta-grid label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.du-field small{display:block;font-weight:500;color:var(--muted)}
+.du-field input:not([type=checkbox]),.du-meta-grid input,.du-field textarea,.du-field select{width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;color:var(--ink);background:var(--surface);min-height:44px;min-width:0}
+.du-field textarea{min-height:80px;resize:vertical}
+.du-check{display:flex;gap:9px;align-items:center;flex-direction:row;line-height:1.5;font-size:14px;min-height:44px}
+.du-check input[type=checkbox]{width:20px;height:20px;flex:0 0 20px;accent-color:var(--accent)}
+.du-check.du-field{justify-content:space-between;padding:8px;border:1px solid var(--line);border-radius:8px}
+.du-dates{display:flex;gap:10px 25px;flex-wrap:wrap;margin:0;font-size:14px}
+.du-dates dt{color:var(--muted)}.du-dates dd{margin:3px 0 0;overflow-wrap:anywhere}
+.du-actions{display:flex;gap:8px;flex-wrap:wrap}
+.du-required{color:#a63d4f}
+.du-warning,.du-error,.du-notice,.du-summary,.du-progress{padding:12px 14px;border:1px solid #e3d6b8;border-radius:9px;background:#fff8e8;color:#775611;font-size:14px;line-height:1.5;margin:0;overflow-wrap:anywhere;width:100%}
+.du-error{margin-top:12px;background:#fff0f1;border-color:#edc5c9;color:#94293d}
+.du-notice,.du-summary{margin-top:12px;background:#ecf7f2;border-color:#bee1d1;color:#255e48}
+.du-progress{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;background:#f0effb;border-color:#dcd9ef;color:var(--accent)}
+.du-footnote,.du-muted{font-size:13px;color:var(--muted);font-weight:500;line-height:1.5}
+@media(max-width:480px){.du-page{padding:14px 12px}.du-header{gap:10px;align-items:flex-start}.du-back{flex:0 0 auto}.du-header h1{font-size:22px}.du-tabs{gap:7px}.du-tabs button{flex-basis:calc(50% - 7px);font-size:13px}.du-card{padding:13px}.du-fields{max-height:360px}.du-actions{width:100%}.du-actions button{flex:1 1 130px}.du-card-title p{font-size:13px}.du-intro p{font-size:13px}}
+
+.du-page .du-warning{background:color-mix(in srgb,#d6a54b 14%,var(--surface));border-color:color-mix(in srgb,#d6a54b 36%,var(--line));color:var(--ink)}
+.du-page .du-error{background:color-mix(in srgb,var(--danger) 8%,var(--surface));border-color:color-mix(in srgb,var(--danger) 30%,var(--line));color:var(--danger)}
+.du-page .du-notice,.du-page .du-summary{background:color-mix(in srgb,#31936c 12%,var(--surface));border-color:color-mix(in srgb,#31936c 30%,var(--line));color:var(--ink)}
+.du-page .du-progress{background:var(--accent-soft);border-color:var(--line);color:var(--ink)}
+
+.du-file-label{position:relative;display:inline-flex!important;max-width:100%;align-items:center}
+.du-file-input{position:absolute;width:1px;height:1px!important;min-height:0!important;opacity:0;overflow:hidden;padding:0}
+.du-file-button{display:inline-flex;align-items:center;gap:7px;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:9px 13px;background:var(--accent-soft);color:var(--accent);font-weight:650;cursor:pointer}
+.du-file-input:focus-visible+.du-file-button{outline:3px solid var(--accent);outline-offset:2px}
+.du-file-input:disabled+.du-file-button{opacity:.45;cursor:not-allowed}

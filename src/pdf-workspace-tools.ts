@@ -1,0 +1,22 @@
+/** The toolbar changes tool context or opens a file picker; it never replaces
+ * the active PDF. Export operations still use the existing engine. */
+export const workspaceExtraGroups=[
+ {label:'Quản lý trang',items:[{id:'merge',name:'Gộp PDF · thêm tệp'},{id:'split',name:'Tách PDF'},{id:'numbers',name:'Đánh số trang'},{id:'watermark',name:'Dấu chìm'}]},
+ {label:'Chuyển đổi',items:[{id:'images',name:'Ảnh sang PDF · thêm trang'},{id:'toimage',name:'PDF sang ảnh'},{id:'textout',name:'Trích xuất văn bản'},{id:'ocr',name:'Nhận dạng chữ (OCR)'},{id:'compress',name:'Nén PDF'}]},
+] as const
+export const workspaceOutputModes=['split','numbers','watermark','toimage','textout','ocr','compress'] as const;
+export type WorkspaceOutputMode=typeof workspaceOutputModes[number];
+export function isWorkspaceOutputMode(mode:string):mode is WorkspaceOutputMode{
+ return (workspaceOutputModes as readonly string[]).includes(mode)
+}
+type Action={kind:'none'}|{kind:'error';message:string}|{kind:'appendPdf'}|{kind:'appendImages'}|{kind:'showTool';mode:WorkspaceOutputMode};
+export function workspaceExtraAction(next:string,context:{busy:boolean;cropPending:boolean;secureJob:boolean}):Action{
+ if(context.busy||!next)return {kind:'none'};
+ if(context.cropPending)return {kind:'error',message:'Lề đang xem trước chưa được áp dụng. Áp dụng hoặc đặt lại lề trước khi đổi công cụ.'};
+ if(next==='merge')return {kind:'appendPdf'};
+ if(next==='images')return context.secureJob?{kind:'error',message:'Hoàn tất hoặc dọn kế hoạch xuất theo đoạn trước khi thêm ảnh.'}:{kind:'appendImages'};
+ return isWorkspaceOutputMode(next)?{kind:'showTool',mode:next}:{kind:'none'}
+}
+export function isImageInput(selectedMode:string,append:boolean,appendImages:boolean){
+ return append?appendImages:selectedMode==='images'
+}

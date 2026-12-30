@@ -1,0 +1,6 @@
+/** Only settings are persisted, never PDFs or watermark text. */
+export type WorkflowSettings={rotate:boolean;angle:90|180|270;crop:boolean;margin:number;watermark:boolean;numbers:boolean;numberStart:number;optimize:boolean}
+export const workflowDefault:WorkflowSettings={rotate:false,angle:90,crop:false,margin:5,watermark:false,numbers:true,numberStart:1,optimize:true}
+export const workflowPresets:{name:string;config:WorkflowSettings}[]=[{name:'Bản nộp gọn',config:{...workflowDefault}},{name:'Scan gọn lề',config:{...workflowDefault,crop:true,numbers:false}},{name:'Bản nội bộ',config:{...workflowDefault,watermark:true}}]
+export const workflowKey='hepi-pdf-workflow-recipe-v1'
+export function readWorkflowRecipe():WorkflowSettings|null{try{const raw=JSON.parse(localStorage.getItem(workflowKey)||'null');if(!raw||typeof raw!=='object')return null;return {rotate:raw.rotate===true,angle:[90,180,270].includes(raw.angle)?raw.angle:90,crop:raw.crop===true,margin:Number.isFinite(raw.margin)?Math.max(0,Math.min(45,raw.margin)):5,watermark:raw.watermark===true,numbers:raw.numbers===true,numberStart:Number.isInteger(raw.numberStart)?Math.max(1,Math.min(9999,raw.numberStart)):1,optimize:raw.optimize===true}}catch{return null}}
