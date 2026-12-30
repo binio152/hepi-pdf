@@ -209,3 +209,9 @@ Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. 
 
 - Dấu chìm và số trang tự điều chỉnh cỡ chữ/lề nếu không vừa khung trang đã cắt/xoay; giữ đủ nội dung và vẫn từ chối trang quá nhỏ thay vì cắt mất chữ.
 - Kiểm thử tổ hợp thực tế: 6 cấu hình góc xoay/phạm vi/lề/vị trí số trang; nhân đôi một/nhiều trang; chuỗi chỉnh sửa và ZIP 12/37/96 trang nguồn; dừng/khôi phục thử khi thiếu dung lượng hoặc dữ liệu hỏng; che ảnh và dùng kết quả tiếp tục. Bộ thử trình duyệt riêng kiểm tra OCR và nén ảnh đúng thứ tự với trang đảo/nhân đôi (4 ảnh tổng hợp, OCR lại sau nén). Không khẳng định hiệu năng trên thiết bị vật lý từ mô phỏng.
+
+## V0.10.12 — Dừng, sửa và xuất lại
+
+- Hiển thị nút xuất lại cho tiến trình đã tạm dừng hoặc hoàn thành nhưng không khớp bản thảo/thiết lập hiện tại. Giữ kết quả cũ nếu hủy; chỉ thay kế hoạch sau xác nhận và kiểm tra nguồn, ghi rồi đọc lại manifest mới dưới khóa chung.
+- Chặn dùng sai tiến trình và yêu cầu rà lại ngữ cảnh che trước các đường ghép/tải/xem/tiếp tục; nếu bỏ vùng che sau khi đã bắt đầu xuất an toàn, không tự chuyển sang xuất thô.
+- Kiểm thử hồi quy mục tiêu: 38 ca, build đạt; browser mẫu 3 trang xuất ZIP, xoay, hủy giữ bản cũ, xác nhận xuất lại 3/3 và dọn tiến trình. Tái sử dụng QA nặng V0.10.11, không lặp stress OCR.

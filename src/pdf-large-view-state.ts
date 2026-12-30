@@ -30,3 +30,6 @@ export function savedLargeJobPresentation(job:JobManifest|null,sourceHash:string
 
 /** Automatic download is foreground-only and never triggered on restoration. */
 export function shouldAutoDownload(job:JobManifest,signal:AbortSignal,live:boolean,visibility:string){return live&&!signal.aborted&&visibility==='visible'&&job.units.length>0&&job.parts.length===job.units.length}
+
+/** Paused and completed conflicts share the same explicit restart route. */
+export function hasDraftRestartConflict(job:JobManifest|null,draft:boolean,loading:boolean,oldResult:boolean){return !!job&&draft&&!loading&&oldResult}

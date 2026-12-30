@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {
- createJobStore,createLocalJob,runLocalJob,fingerprintSource,fingerprintValue,validateJobManifest,
+ createJobStore,createLocalJob,replaceLocalJob,runLocalJob,fingerprintSource,fingerprintValue,validateJobManifest,
  type JobBackend,type JobIdentity,type JobManifest,
 } from '../src/pdf-local-jobs.ts'
 
@@ -281,4 +281,26 @@ test('adaptive backoff never applies to unknown/secure kind, singleton, or non-b
   await assert.rejects(()=>runLocalJob(store,initial,id,async()=>{attempts++;throw Error('test failure')},{splitOversized:()=>match}),/test failure/);
   const after=await store.read();assert.deepEqual(after?.units,id.units);assert.equal(attempts,1);assert.equal(after?.parts.length,0)
  }
+});
+
+
+test('pause → revised plan → restart preserves old checkpoint until verified replacement',async()=>{
+ const {store,backend}=makeStore(),id=await identity([[0],[1],[2]]);
+ const start=await createLocalJob(store,id),ctrl=new AbortController();
+ await assert.rejects(runLocalJob(store,start,id,async p=>output(p),{signal:ctrl.signal,onProgress:m=>{if(m.parts.length===1)ctrl.abort()}}),{name:'AbortError'});
+ const old=(await store.read())!,oldBytes=await (await store.getPart(old,0)).text();
+ const changed={...id,source:await fingerprintSource(new Blob(['edited source'])),units:[[2],[0]]};
+ await assert.rejects(replaceLocalJob(store,start,changed),/tab khác/);
+ assert.deepEqual(await store.read(),old);
+ const abort=new AbortController();abort.abort();
+ await assert.rejects(replaceLocalJob(store,old,changed,abort.signal),{name:'AbortError'});
+ backend.rejectWrite=name=>name==='manifest.json';
+ await assert.rejects(replaceLocalJob(store,old,changed));backend.rejectWrite=undefined;
+ assert.deepEqual(await store.read(),old);assert.equal(await (await store.getPart(old,0)).text(),oldBytes);
+ let corrupted=false;backend.afterWrite=name=>{if(name==='manifest.json'&&!corrupted){corrupted=true;backend.files.set(name,new Blob(['bad']))}};
+ await assert.rejects(replaceLocalJob(store,old,changed));backend.afterWrite=undefined;
+ assert.deepEqual(await store.read(),old);assert.equal(await (await store.getPart(old,0)).text(),oldBytes);
+ const result=await replaceLocalJob(store,old,changed);assert.notEqual(result.manifest.id,old.id);assert.equal(result.manifest.parts.length,0);
+ const finished=await runLocalJob(store,result.manifest,changed,async p=>output(p));assert.deepEqual(finished.units,[[2],[0]]);assert.equal(await (await store.getPart(finished,0)).text(),'2');
+ assert.equal(await (await store.getPart(finished,1)).text(),'0');assert(!backend.files.has(partName(old,0)));
 });

@@ -164,6 +164,26 @@ export async function createLocalJob(store:LocalJobStore,identity:JobIdentity):P
   return m
  })
 }
+// Replace only the exact checkpoint the user reviewed. Never remove old
+// parts until the new manifest has been written and verified under the lock.
+export async function replaceLocalJob(store:LocalJobStore,expected:JobManifest,identity:JobIdentity,signal?:AbortSignal){
+ const value=cloneIdentity(identity);checkAbort(signal);
+ if(sameIdentity(expected,value))fail('Tiến trình đã khớp bản thảo; hãy tiếp tục hoặc tải kết quả cũ.');
+ return store.transaction(async backend=>{
+  await assertDiscardSnapshot(backend,expected);checkAbort(signal);
+  const m:JobManifest={...value,version:VERSION,id:crypto.randomUUID(),createdAt:Date.now(),parts:[]};
+  try{
+   await writeManifest(backend,m);
+   await assertDiscardSnapshot(backend,m);
+  }catch(e){
+   try{await writeManifest(backend,expected);await assertDiscardSnapshot(backend,expected)}catch{throw Error('Không thể xác minh bộ nhớ. Các phần cũ chưa bị xóa; không tiếp tục.') }
+   throw e;
+  }
+  let cleanupFailed=false;
+  for(let i=0;i<Math.min(expected.units.length,expected.parts.length+1);i++)try{await backend.remove(partName(expected.id,i))}catch{cleanupFailed=true}
+  return {manifest:m,cleanupFailed};
+ });
+}
 export async function runLocalJob(
  store:LocalJobStore,manifest:JobManifest,identity:JobIdentity,
  processor:(pages:number[],signal?:AbortSignal)=>Promise<Blob>,

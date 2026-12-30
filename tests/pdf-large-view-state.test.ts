@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assertExpectedLargeJob,savedLargeJobPresentation} from '../src/pdf-large-view-state.ts';
+import {assertExpectedLargeJob,savedLargeJobPresentation,hasDraftRestartConflict} from '../src/pdf-large-view-state.ts';
 import {createJobStore,createLocalJob,runLocalJob,fingerprintSource,fingerprintValue,type JobBackend} from '../src/pdf-local-jobs.ts';
 import {securePlanIdentity,type SecureIdentityPage} from '../src/pdf-secure-job-identity.ts';
 import type {JobManifest} from '../src/pdf-local-jobs.ts';
@@ -90,4 +90,15 @@ test('workspace OCR and edited native split plan revisions prevent old unsafe ch
  const revised=await fingerprintValue([workspaceLargePlanTag('ocr-txt',false),'same-draft']);
  assert.notEqual(old,revised);
  assert(savedLargeJobPresentation({...original,kind:'ocr-txt',source:old},revised,'ocr-txt').mismatched);
+});
+
+
+test('paused and completed edited draft both show explicit restart, matched plan does not',()=>{
+ for(const job of [original,{...original,parts:[...original.parts,{size:1,sha256:hash('d'),type:'application/zip'}]}]){
+  assert(hasDraftRestartConflict(job,true,false,true));
+  assert(!hasDraftRestartConflict(job,true,false,false));
+  assert(!hasDraftRestartConflict(job,false,false,true));
+  assert(!hasDraftRestartConflict(job,true,true,true));
+ }
+ assert(!hasDraftRestartConflict(null,true,false,true));
 });
