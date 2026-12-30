@@ -215,3 +215,8 @@ Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. 
 - Hiển thị nút xuất lại cho tiến trình đã tạm dừng hoặc hoàn thành nhưng không khớp bản thảo/thiết lập hiện tại. Giữ kết quả cũ nếu hủy; chỉ thay kế hoạch sau xác nhận và kiểm tra nguồn, ghi rồi đọc lại manifest mới dưới khóa chung.
 - Chặn dùng sai tiến trình và yêu cầu rà lại ngữ cảnh che trước các đường ghép/tải/xem/tiếp tục; nếu bỏ vùng che sau khi đã bắt đầu xuất an toàn, không tự chuyển sang xuất thô.
 - Kiểm thử hồi quy mục tiêu: 38 ca, build đạt; browser mẫu 3 trang xuất ZIP, xoay, hủy giữ bản cũ, xác nhận xuất lại 3/3 và dọn tiến trình. Tái sử dụng QA nặng V0.10.11, không lặp stress OCR.
+
+## V0.10.13 — kiểm thử tích hợp cuối
+
+- 24 kiểm thử mục tiêu đạt, gồm chuỗi PDF 6 trang: xoay/cắt/chú thích/đánh số/dấu chìm → tách và tạm dừng → đổi thứ tự, phạm vi và xuất TXT → tách PDF lần nữa. Đọc lại từng nhãn trang, hình học và SHA nguồn; không dùng phần từ bản thảo cũ.
+- Dùng các fixture nhỏ và tái sử dụng kết quả benchmark lớn V0.10.11. Không lặp OCR 350 trang hay bộ stress không liên quan.

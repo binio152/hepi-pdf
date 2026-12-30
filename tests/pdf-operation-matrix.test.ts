@@ -12,7 +12,7 @@ import {runPdfWorkflow,type PageScope} from '../src/pdf-workflow.ts';
 import {runPageUtilities,type PageUtilityOptions} from '../src/pdf-page-utilities.ts';
 import {nativeTextPages,editDocumentMetadata,inspectDocumentMetadata} from '../src/pdf-document-utilities.ts';
 import {openNativeSplit} from '../src/pdf-native-split.ts';
-import {createJobStore,createLocalJob,runLocalJob,fingerprintValue,fingerprintSource,type JobBackend} from '../src/pdf-local-jobs.ts';
+import {createJobStore,createLocalJob,replaceLocalJob,runLocalJob,fingerprintValue,fingerprintSource,type JobBackend} from '../src/pdf-local-jobs.ts';
 import {exportLargeResult} from '../src/pdf-large-export.ts';
 import {makeLargeUnits,partFilename,workspaceLargePlanTag} from '../src/pdf-large-plan.ts';
 import {createRedactedImagePdf,type RedactionMask} from '../src/pdf-redact.ts';
@@ -346,4 +346,28 @@ test('all six page-number positions retain complete text and visible pixels on o
  const impossible=await PDFDocument.create();impossible.addPage([20,8]);const tiny=await impossible.save();
  await assert.rejects(addPageNumbers(tiny,{prefix:'SYNTHETIC LONG NUMBER PREFIX-'}),{code:'page_number_fit'});
  assert.equal(digest(bytes),original);assert.equal(digest(prefixBytes),prefixHash);
+});
+
+
+test('small integrated workflow: edit, pause split, change order/range and output kind, restart and verify text/PDF',async()=>{
+ const source=await fixture(6),before=digest(source),firstOrder=[5,0,1,1,3],secondOrder=[3,1,5,0];
+ const draft=await editedChain(source,firstOrder),backend=memoryBackend(),store=backend.make();
+ const initial={kind:'native-split',source:await fingerprintSource(blob(draft)),params:await fingerprintValue({kind:'native-split'}),units:[[0,1],[2,3],[4]]};
+ const start=await createLocalJob(store,initial),cancel=new AbortController(),worker=await openNativeSplit(blob(draft),false);
+ await assert.rejects(runLocalJob(store,start,initial,async p=>blob(await worker.part(p,partBudget)),{signal:cancel.signal,onProgress:m=>{if(m.parts.length===1)cancel.abort()}}),{name:'AbortError'});
+ const checkpoint=(await store.read())!,retained=await store.getPart(checkpoint,0);
+ await verifyRecords(new Uint8Array(await retained.arrayBuffer()),firstOrder.slice(0,2),true);
+ const revised=await editedChain(source,secondOrder),revisedDigest=digest(revised);
+ const textIdentity={kind:'native-txt',source:await fingerprintSource(blob(revised)),params:await fingerprintValue({kind:'native-txt'}),units:[[0],[1,2,3]]};
+ await assert.rejects(runLocalJob(store,checkpoint,textIdentity,async()=>{throw Error('must not run wrong plan')}),/khác tiến trình/);
+ const textStart=(await replaceLocalJob(store,checkpoint,textIdentity)).manifest;
+ const textOut=await runLocalJob(store,textStart,textIdentity,async indices=>new Blob([(await textPages(await extractPages(revised,indices))).join('\n\n')],{type:'text/plain'}));
+ const textResult=await exportLargeResult(store,textOut,{device});
+ try{assert.deepEqual((await textResult.blob.text()).match(/RECORD-\d{3}/g),secondOrder.map(marker))}finally{await textResult.dispose()}
+ const splitIdentity={...textIdentity,kind:'native-split',params:await fingerprintValue({kind:'native-split'}),units:[[0,1],[2,3]]};
+ const splitStart=(await replaceLocalJob(store,textOut,splitIdentity)).manifest,session=await openNativeSplit(blob(revised),false);
+ const splitOut=await runLocalJob(store,splitStart,splitIdentity,async p=>blob(await session.part(p,partBudget)));
+ const result=await exportLargeResult(store,splitOut,{device});
+ try{const entries=unzipSync(new Uint8Array(await result.blob.arrayBuffer()));const joined=await mergePdfs(splitIdentity.units.map((_,i)=>entries[partFilename('native-split',splitIdentity.units,i)]));await verifyRecords(joined,secondOrder,true);assert.deepEqual(await inspectPdf(joined),await inspectPdf(revised))}finally{await result.dispose()}
+ assert.equal(digest(source),before);assert.equal(digest(revised),revisedDigest);
 });
