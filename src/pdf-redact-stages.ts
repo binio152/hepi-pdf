@@ -11,6 +11,11 @@ export function stageRanges(pageCount:number,stageSize:number):StageRange[]{
  if(!Number.isInteger(pageCount)||pageCount<1||pageCount>STAGE_MAX_PAGES||![5,10,20,25,50].includes(stageSize))throw Error('Số trang hoặc cỡ lô không hợp lệ.');
  return Array.from({length:Math.ceil(pageCount/stageSize)},(_,i)=>({start:i*stageSize,end:Math.min(pageCount,(i+1)*stageSize)}));
 }
+/** Only a fully reviewed final output for the exact immutable page array
+ * can be used as the next draft. Selecting a page alone keeps this identity. */
+export function reviewedFinalCurrent<T>(reviewedPages:readonly T[]|null,pages:readonly T[],hasJob:boolean,orderValid:boolean,incomplete:boolean){
+ return reviewedPages===pages&&(!hasJob||orderValid&&!incomplete)
+}
 export function chunkCurrent<T>(chunk:ReviewedChunkInput<T>,pages:readonly T[]){return chunk.pages.length===chunk.range.end-chunk.range.start&&chunk.pages.every((page,i)=>pages[chunk.range.start+i]===page)}
 export function packetSize<T>(chunks:readonly ReviewedChunkInput<T>[]){return chunks.reduce((n,c)=>n+chunkSize(c),0)}
 export async function mergeReviewedChunks<T>(chunks:readonly ReviewedChunkInput<T>[],pageCount:number,options:{signal?:AbortSignal;maxBytes?:number;onProgress?:(done:number,total:number)=>void}={}){

@@ -244,7 +244,8 @@ test('browser adapters select OPFS/IDB under lock, reselect after capability cha
   await store.discard()
   assert.equal(await store.read(),null)
   assert.equal(await secure.transaction(async b=>(await b.read('manifest.json'))?.text()),'opaque secure manifest')
-  await secure.discard()
+  const {createSecureStageStore}=await import('../src/pdf-secure-job-store.ts')
+  await createSecureStageStore(secure).discardUnreadable()
   assert.equal(dbConnections,0)
  }finally{
   for(const {name,descriptor} of descriptors)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else Reflect.deleteProperty(globalThis,name)

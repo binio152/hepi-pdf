@@ -89,3 +89,41 @@ test('invalid mask and oversized input fail closed; abort discards output and re
  await assert.rejects(createRedactedImagePdf(raster,[{page:0,x:.1,y:.1,width:.4,height:.3}],{signal:controller.signal,onProgress:()=>controller.abort()}),{name:'AbortError'});
  assert.equal(raster.released,1);assert(raster.closed);
 });
+
+test('secure result identity is exact; edited order or incomplete review cannot be adopted',async()=>{
+ const {reviewedFinalCurrent}=await import('../src/pdf-redact-stages.ts');
+ const pages=[{id:'synthetic-a',rotation:0},{id:'synthetic-b',rotation:0}];
+ assert(reviewedFinalCurrent(pages,pages,false,true,false));
+ assert(reviewedFinalCurrent(pages,pages,true,true,false));
+ assert(!reviewedFinalCurrent(pages,pages,true,false,false));
+ assert(!reviewedFinalCurrent(pages,pages,true,true,true));
+ assert(!reviewedFinalCurrent(pages,[pages[1],pages[0]],false,true,false));
+ assert(!reviewedFinalCurrent(pages,[{...pages[0],rotation:90},pages[1]],false,true,false));
+ assert(!reviewedFinalCurrent(null,pages,false,true,false));
+});
+test('secure derived PDF can be reordered, duplicated, cropped, numbered and watermarked without original secrets',async()=>{
+ const {assemblePdf}=await import('../src/pdf-engine.ts');
+ const {runPdfWorkflow}=await import('../src/pdf-workflow.ts');
+ const bytes=await source(),original=bytes.slice();
+ const safe=await createRedactedImagePdf(await adapter(bytes),[
+  {page:0,x:40/330,y:30/260,width:170/330,height:60/260,color:'#000000'},
+  {page:1,x:40/300,y:72/400,width:180/300,height:50/400,color:'#ffffff'},
+  {page:1,x:10/300,y:340/400,width:160/300,height:50/400,color:'#ffffff'}
+ ],{scale:2});const snapshot=safe.slice();
+ const reordered=await assemblePdf([{bytes:safe,pageIndex:1},{bytes:safe,pageIndex:0,rotation:90},{bytes:safe,pageIndex:0}]);
+ const final=await runPdfWorkflow(reordered,{crop:{left:.05,right:.05,top:.05,bottom:.05,pages:'all'},watermark:{text:'PUBLIC QA'},numbers:{start:41},optimize:true});
+ assert.deepEqual(bytes,original);assert.deepEqual(safe,snapshot);
+ const doc=await open(final.bytes);
+ try{
+  assert.equal(doc.numPages,3);assert.equal(await doc.getAttachments(),null);
+  for(let i=1;i<=doc.numPages;i++){
+   const page=await doc.getPage(i),text=(await page.getTextContent()).items.map(item=>'str'in item?item.str:'').join(' ');
+   assert(!text.includes(PHONE));assert(!text.includes(PRIVATE));assert(text.includes('PUBLIC QA'));assert(text.includes(String(40+i)));assert.equal((await page.getAnnotations()).length,0);
+  }
+  const r=await rendered(doc,2,2);
+  const x=((100/330)-.05)/.9,y=((60/260)-.05)/.9;
+  const black=[...r.ctx.getImageData(Math.round(x*r.canvas.width),Math.round(y*r.canvas.height),1,1).data].slice(0,3);
+  assert(black.every(v=>v<24),'secure cropped duplicate remains black '+black);
+ }finally{await doc.destroy()}
+ const raw=Buffer.from(final.bytes).toString('latin1');assert(!raw.includes(PHONE));assert(!raw.includes(PRIVATE));
+});

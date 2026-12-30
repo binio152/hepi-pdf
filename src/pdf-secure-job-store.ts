@@ -4,16 +4,17 @@ import {stageRanges,STAGE_MAX_BYTES,validateReviewedRaster,type StageRange} from
 import {checkAbort} from './pdf-render-math.ts';
 export type SecureManifest={version:1;id:string;order:string;pageCount:number;stageSize:number;parts:SecurePartMeta[]};
 type Backend=JobBackend&{remove?:(name:string)=>Promise<void>};
-export type SecureBackend={kind:string;discard?:()=>Promise<void>;transaction<T>(fn:(backend:Backend)=>Promise<T>):Promise<T>};
+export type SecureBackend={kind:string;discardUnreadable?:(guard:(backend:Backend)=>Promise<void>)=>Promise<void>;transaction<T>(fn:(backend:Backend)=>Promise<T>):Promise<T>};
 const MANIFEST='manifest.json';
-const bad=():never=>{throw Error('Tiến trình che đã lưu không khớp hoặc bị hỏng. Xóa tiến trình để bắt đầu lại.')};
+const badMessage='Tiến trình che đã lưu không khớp hoặc bị hỏng. Xóa tiến trình để bắt đầu lại.';
+const bad=():never=>{throw Error(badMessage)};
 const digest=(x:unknown):x is string=>typeof x==='string'&&digestPattern.test(x);
 const keys=(x:unknown,expected:string[]):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===expected.length&&expected.every(k=>Object.hasOwn(x,k));
 const sameRange=(a:StageRange,b:StageRange)=>a.start===b.start&&a.end===b.end;
 const key=(part:SecurePartMeta)=>'part-'+part.range.start+'-'+part.plan+'-'+part.digest+'.pdf';
 function validateManifest(value:unknown):SecureManifest{
  if(!keys(value,['version','id','order','pageCount','stageSize','parts'])||value.version!==1||typeof value.id!=='string'||!/^[a-f0-9-]{36}$/.test(value.id)||!digest(value.order)||typeof value.pageCount!=='number'||typeof value.stageSize!=='number'||!Array.isArray(value.parts))return bad();
- const ranges=stageRanges(value.pageCount,value.stageSize);
+ let ranges:StageRange[];try{ranges=stageRanges(value.pageCount,value.stageSize)}catch{return bad()}
  const seen=new Set<number>();let previous=-1;
  for(const p of value.parts){
   if(!keys(p,['range','plan','digest','bytes','hasMask'])||!keys(p.range,['start','end'])||!ranges.some(r=>sameRange(r,p.range as StageRange))||!digest(p.plan)||!digest(p.digest)||!Number.isSafeInteger(p.bytes)||typeof p.bytes!=='number'||p.bytes<=0||p.bytes>STAGE_MAX_BYTES||typeof p.hasMask!=='boolean')return bad();
@@ -27,6 +28,20 @@ function requireCurrent(current:SecureManifest|null,manifest:SecureManifest){
  if(!current||current.id!==manifest.id||current.order!==manifest.order||current.pageCount!==manifest.pageCount||current.stageSize!==manifest.stageSize)return bad();return current
 }
 function identical(a:SecurePartMeta,b:SecurePartMeta){return sameRange(a.range,b.range)&&a.plan===b.plan&&a.digest===b.digest&&a.bytes===b.bytes&&a.hasMask===b.hasMask}
+function assertDiscardCurrent(current:SecureManifest|null,expected:SecureManifest){
+ validateManifest(expected);
+ if(!current||current.id!==expected.id||current.order!==expected.order||current.pageCount!==expected.pageCount||current.stageSize!==expected.stageSize
+  ||current.parts.length!==expected.parts.length||current.parts.some((part,i)=>!identical(part,expected.parts[i])))
+  throw Error('Tiến trình che đã thay đổi ở tab khác. Đóng bản thảo và mở lại tiến trình hiện tại trước khi xóa.');
+}
+async function assertUnreadableOnly(backend:Backend){
+ try{const current=await read(backend);if(!current)return}
+ catch(e){if(e instanceof Error&&e.message===badMessage)return;throw e}
+ // The storage was unreadable when the user confirmed; a newly readable
+ // manifest may belong to a different tab. Never clear it automatically.
+ throw Error('Tiến trình che hiện đã đọc được. Khôi phục và kiểm tra bản hiện tại trước khi xóa.');
+}
+
 export function createSecureStageStore(store:SecureBackend){
  return {
   kind:store.kind,
@@ -36,7 +51,8 @@ export function createSecureStageStore(store:SecureBackend){
    await backend.clear();
    const manifest:SecureManifest={version:1,id:crypto.randomUUID(),order,pageCount,stageSize,parts:[]};await write(backend,manifest);return manifest
   }),
-  discard:(expected?:SecureManifest)=>!expected&&store.discard?store.discard():store.transaction(async backend=>{if(expected)requireCurrent(await read(backend),expected);await backend.clear()}),
+  discard:(expected:SecureManifest)=>store.transaction(async backend=>{assertDiscardCurrent(await read(backend),expected);await backend.clear()}),
+  discardUnreadable:()=>store.discardUnreadable?store.discardUnreadable(assertUnreadableOnly):store.transaction(async backend=>{await assertUnreadableOnly(backend);await backend.clear()}),
   savePart:(manifest:SecureManifest,range:StageRange,plan:string,blob:Blob,hasMask:boolean,signal?:AbortSignal,confirmedReplace=false)=>store.transaction(async backend=>{
    checkAbort(signal);const current=requireCurrent(await read(backend),manifest);
    if(!stageRanges(current.pageCount,current.stageSize).some(r=>sameRange(r,range))||blob.type!=='application/pdf'||!digest(plan)||!blob.size||blob.size>STAGE_MAX_BYTES)return bad();

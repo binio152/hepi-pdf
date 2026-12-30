@@ -174,3 +174,13 @@ Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. 
 - Thanh nhóm công cụ và các tab ngữ cảnh bên phải đồng bộ, nằm ngang, cuộn cục bộ nếu hẹp.
 
 - Bảo mật chỉ còn Thủ công / Dò / Rà ở thanh tab chính. Tệp lớn tự lập kế hoạch và hiện tiến trình; lối vào Tiến trình đã lưu chỉ dành cho khôi phục hoặc dọn dữ liệu.
+
+## V0.10.8 — kiểm thử chéo và hoàn thiện luồng
+
+- Sửa lỗi vừa trang/vừa chiều rộng và cuộn thanh tab khi quay lại từ tiện ích. Nút Chạy quy trình phân biệt với Xuất PDF của bản thảo.
+- Tách PDF gốc từ bản thảo chưa sửa chạy bằng phiên worker, dùng lại nguồn trong một lượt Start/Resume; hủy/thử lại giải phóng worker.
+- Làm phẳng biểu mẫu xử lý đúng các widget đã làm phẳng, bỏ AcroForm rỗng, giữ chú thích ngoài biểu mẫu và từ chối widget không xác định. Đây không phải redaction.
+- Chống xóa tiến trình che khi tab khác đã bổ sung đoạn xác minh. Chỉ dọn kho hỏng sau xác nhận và kiểm tra lại dưới khóa liên tab.
+- Test mới: chuỗi duplex → nhân đôi → đảo trang → xoay/cắt → đánh số/dấu chìm → tách/gộp → metadata/DOCX; điền/làm phẳng → sắp xếp; tách–dừng–tiếp tục 350/650 trang tổng hợp; kiểm thử hồi quy fit khi trở từ tiện ích. Các hồ sơ tổng hợp không chứng minh hiệu năng trên Android 6 GB vật lý.
+
+- Mở kết quả PDF giữ bản thảo cũ đến khi đọc thành công, chặn thao tác trùng, thông báo lỗi trong màn hình kết quả. Kết quả đã lưu của tác vụ khác và từng phần PDF được ghi nhãn/xác nhận riêng. Luồng che để chuyển đổi mở bản xem trước an toàn thay vì tự tải xuống bản trung gian.

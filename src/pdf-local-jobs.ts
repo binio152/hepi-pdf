@@ -319,6 +319,12 @@ async function browserTransactions(namespace:string){
    finally{backend?.close?.()}
   }
   await clearNamespace(namespace)
+ }),discardUnreadable:(guard:(backend:JobBackend)=>Promise<void>)=>lock(async()=>{
+  let backend:JobBackend|undefined;
+  try{backend=await chooseBackend(namespace);await guard(backend)}
+  catch(e){if(!(e instanceof ConflictingBackends))throw e /* explicitly confirmed conflicting/unreadable recovery */}
+  finally{backend?.close?.()}
+  await clearNamespace(namespace)
  })}
 }
 let sharedStore:Promise<LocalJobStore>|undefined
@@ -333,15 +339,15 @@ export function openLocalJobStore():Promise<LocalJobStore>{
 export interface SecureJobStore{
  readonly kind:JobBackend['kind']
  transaction<T>(fn:(backend:JobBackend)=>Promise<T>):Promise<T>
- /** For confirmed discard when no readable manifest is available. */
- discard():Promise<void>
+ /** For explicitly confirmed recovery of an unreadable manifest only. */
+ discardUnreadable(guard:(backend:JobBackend)=>Promise<void>):Promise<void>
 }
 let secureStore:Promise<SecureJobStore>|undefined
 /** Separate secure lane: same cross-tab lock; caller validates its reviewed plan
  * and persists only masked PDF parts and opaque hashes. */
 export function openSecureJobStore():Promise<SecureJobStore>{
  return secureStore??=(async()=>{
-  const {kind,transaction,discard}=await browserTransactions('hepi-pdf-secure-jobs-v1')
-  return {get kind(){return kind()},transaction,discard}
+  const {kind,transaction,discardUnreadable}=await browserTransactions('hepi-pdf-secure-jobs-v1')
+  return {get kind(){return kind()},transaction,discardUnreadable}
  })().catch(error=>{secureStore=undefined;throw error})
 }

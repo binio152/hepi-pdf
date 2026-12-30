@@ -63,7 +63,7 @@ test('quota, interrupted/invalid writes, eviction and corruption preserve or rej
  const cancelled=new AbortController();cancelled.abort();await assert.rejects(store.savePart(first.manifest,r2,plan,await imagePages(1),false,cancelled.signal),{name:'AbortError'});
  const key=[...m.values.keys()].find(k=>k.startsWith('part-'))!;m.values.set(key,new Blob(['corrupt']));
  await assert.rejects(store.getPart(first.manifest,first.part,plan),/không khớp/);m.values.delete(key);
- await assert.rejects(store.getPart(first.manifest,first.part,plan),/không khớp/);await store.discard();assert.equal(m.values.size,0)
+ await assert.rejects(store.getPart(first.manifest,first.part,plan),/không khớp/);await store.discard(first.manifest);assert.equal(m.values.size,0)
 });
 test('250 real lightweight raster pages persisted in 25 segments and merged from refs, budget rejects before reading',async()=>{
  const m=memoryStore(),store=m.make(),plan='c'.repeat(64),ranges=stageRanges(250,10),manifest=await store.create('d'.repeat(64),250,10);let current=manifest;
@@ -84,4 +84,26 @@ test('unexpected metadata and unreachable hidden objects are rejected before per
  const orphan=new Blob([new Uint8Array(await withOrphan.save({updateFieldAppearances:false}))],{type:'application/pdf'});
  await assert.rejects(store.savePart(manifest,r,'f'.repeat(64),orphan,true),/đối tượng ẩn/);
  assert.equal((await store.read())?.parts.length,0);
+});
+
+test('stale secure discard cannot erase a newer verified segment in the same job',async()=>{
+ const m=memoryStore(),firstTab=m.make(),secondTab=m.make(),plan='c'.repeat(64),manifest=await firstTab.create('d'.repeat(64),6,5);
+ const first=await firstTab.savePart(manifest,{start:0,end:5},plan,await imagePages(5),true);
+ const final=await secondTab.savePart(first.manifest,{start:5,end:6},plan,await imagePages(1),false);
+ await assert.rejects(firstTab.discard(first.manifest),/tab khác/);
+ assert.deepEqual(await secondTab.read(),final.manifest);
+ const retained=await secondTab.getPart(final.manifest,final.part,plan);
+ assert.equal((await PDFDocument.load(await retained.arrayBuffer())).getPageCount(),1);
+ await secondTab.discard(final.manifest);assert.equal(m.values.size,0)
+});
+
+test('unreadable-only secure recovery cannot erase a new readable manifest',async()=>{
+ const m=memoryStore(),store=m.make(),other=m.make();
+ m.values.set('manifest.json',new Blob(['{broken']));
+ await assert.rejects(store.read());
+ await store.discardUnreadable();assert.equal(m.values.size,0);
+ const created=await other.create('a'.repeat(64),1,5);
+ await assert.rejects(store.discardUnreadable(),/đã đọc được/);
+ assert.deepEqual(await other.read(),created);
+ await other.discard(created);assert.equal(m.values.size,0)
 });

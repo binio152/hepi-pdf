@@ -1,7 +1,7 @@
 /** Common local PDF workflows. Cropping/flattening are not privacy redaction.
  * No password bypass, digital-signature modification, XFA conversion, or
  * external services. Work on a separately loaded copy of the original PDF. */
-import {PDFDocument,PDFName,PDFNumber,PDFAcroTerminal,PDFField,PDFTextField,PDFCheckBox,PDFRadioGroup,PDFDropdown,PDFOptionList,PDFSignature,StandardFonts,PDFBool,type PDFFont} from 'pdf-lib';
+import {PDFDocument,PDFName,PDFNumber,PDFAcroTerminal,PDFField,PDFTextField,PDFCheckBox,PDFRadioGroup,PDFDropdown,PDFOptionList,PDFSignature,StandardFonts,PDFBool,PDFArray,PDFDict,PDFRef,type PDFFont} from 'pdf-lib';
 import {formFlags} from './pdf-document-flags.ts';
 import fontkit from '@pdf-lib/fontkit';
 import {PdfEngineError,validatePdfBudget,type PdfBytes} from './pdf-engine.ts';
@@ -177,7 +177,28 @@ export async function fillPdfForm(input:PdfBytes,values:Record<string,FormValue>
   const toUpdate=options.flatten?[...new Set([...changed,...form!.getFields().filter(f=>f.needsAppearancesUpdate())])]:changed;
   const font=await chooseFont(doc,toUpdate.flatMap(appearanceText),options.fontBytes);
   for(const field of toUpdate)appearance(field,font);
-  if(options.flatten){form!.flatten({updateFieldAppearances:false});}
+  if(options.flatten){
+   // PDF-lib's flatten removes field child objects but can leave their
+   // now-dangling widget refs in page /Annots. Capture ONLY the widgets of
+   // the fields the caller explicitly requested to flatten, before mutation.
+   const widgetObjects=new Set(form!.getFields().flatMap(f=>f.acroField.getWidgets().map(w=>w.dict)));
+   const widgetRefs=new Set([...widgetObjects].map(w=>doc.context.getObjectRef(w)).filter(ref=>ref!==undefined));
+   form!.flatten({updateFieldAppearances:false});
+   if(form!.getFields().length||flags.acro!.getAllFields().length)fail('flatten_unsupported','Biểu mẫu vẫn còn trường tương tác; chưa thể làm phẳng an toàn.');
+   for(const page of doc.getPages()){
+    const raw=page.node.get(name('Annots'));
+    if(!raw)continue;
+    const annots=page.node.lookupMaybe(name('Annots'),PDFArray);
+    if(!annots)throw new PdfEngineError('flatten_unsupported','Không thể xác minh chú thích sau khi làm phẳng.');
+    for(let i=annots.size()-1;i>=0;i--){
+     const entry=annots.get(i),resolved=doc.context.lookup(entry);
+     if(entry instanceof PDFRef&&widgetRefs.has(entry)||widgetObjects.has(entry as PDFDict)||widgetObjects.has(resolved as PDFDict)){annots.remove(i);continue}
+     if(!(resolved instanceof PDFDict))fail('flatten_unsupported','Có chú thích không xác định sau khi làm phẳng.');
+     if((resolved as PDFDict).get(name('Subtype'))?.toString()==='/Widget')fail('flatten_unsupported','Biểu mẫu vẫn còn vùng nhập liệu chưa làm phẳng.');
+    }
+   }
+   doc.catalog.delete(name('AcroForm'));
+  }
   // The generated appearances carry embedded fonts, and source catalog,
   // page geometry, unedited fields and metadata remain in this document.
   // Do not ask PDF-lib to auto-regenerate appearances using Helvetica.
