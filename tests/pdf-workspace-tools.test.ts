@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {workspaceExtraGroups,workspaceExtraAction,workspaceOutputModes,isWorkspaceOutputMode,isImageInput,workspaceEntryPlan,type WorkspaceEntryMode} from '../src/pdf-workspace-tools.ts';
+import {workspaceExtraGroups,workspaceExtraAction,workspaceOutputModes,isWorkspaceOutputMode,isImageInput,workspaceEntryPlan,canAddWorkspacePages,canReuseRawDraftPages,withoutPendingCropError,type WorkspaceEntryMode} from '../src/pdf-workspace-tools.ts';
 import {PDFDocument,StandardFonts} from 'pdf-lib';
 import {createCanvas} from '@napi-rs/canvas';
 import {imageToPdf,assemblePdf,inspectPdf,extractPages,applyOverlays} from '../src/pdf-engine.ts';
@@ -40,4 +40,52 @@ test('every home tool targets the same full workspace before file selection',()=
  assert.deepEqual(workspaceEntryPlan('edit',true),{mode:'edit',workspace:true,accept:'application/pdf,.pdf',multiple:true,openTools:false,utility:null});
  assert.equal(workspaceEntryPlan('organize',false,'pages').utility,'pages');
  assert.equal(workspaceEntryPlan('workflow',false,'documents').utility,'documents');
+});
+
+
+test('single and bulk insertion cannot exceed the absolute workspace page limit',()=>{
+ assert(canAddWorkspacePages(1499));
+ assert(!canAddWorkspacePages(1500));
+ assert(canAddWorkspacePages(1498,2));
+ assert(!canAddWorkspacePages(1499,2));
+ assert(!canAddWorkspacePages(1500,1));
+ assert(!canAddWorkspacePages(1,0));
+ assert(!canAddWorkspacePages(1,-1));
+ assert(!canAddWorkspacePages(1,1.5));
+});
+
+
+test('staged OCR or raster reuses raw source only when logical page order is strict and unique',()=>{
+ const source={};
+ const pages=(indices:number[])=>indices.map(index=>({source,index,rotation:0,overlays:[]}));
+ assert(canReuseRawDraftPages(pages([0,2,4])));
+ assert(canReuseRawDraftPages(pages([0])));
+ assert(!canReuseRawDraftPages(pages([4,1,4,0])));
+ assert(!canReuseRawDraftPages(pages([0,0])));
+ assert(!canReuseRawDraftPages(pages([2,0])));
+ assert(!canReuseRawDraftPages([]));
+ assert(!canReuseRawDraftPages([{...pages([0])[0],rotation:90}]));
+ assert(!canReuseRawDraftPages([{...pages([0])[0],crop:{left:.1}}]));
+ assert(!canReuseRawDraftPages([{...pages([0])[0],overlays:[{}]}]));
+ assert(!canReuseRawDraftPages([...pages([0]),{...pages([1])[0],source:{}}]));
+ assert(!canReuseRawDraftPages([{...pages([0])[0],source:undefined}]));
+});
+
+test('materializing a duplicate/reordered scan plan retains all logical pages for sequential scan',async()=>{
+ const original=await PDFDocument.create();
+ for(let i=0;i<6;i++)original.addPage([200+i,300]);
+ const bytes=await original.save(),source={bytes},indices=[4,1,4,0];
+ const selected=indices.map(index=>({source,index,rotation:0,overlays:[]}));
+ assert(!canReuseRawDraftPages(selected));
+ const materialized=await assemblePdf(selected.map(p=>({bytes:p.source.bytes,pageIndex:p.index})));
+ assert.deepEqual((await inspectPdf(materialized)).map(p=>p.width),[204,201,204,200]);
+});
+
+
+test('resolving a pending crop clears its guard message but preserves unrelated errors',()=>{
+ assert.equal(withoutPendingCropError('Lề đang xem trước chưa được áp dụng. Áp dụng hoặc đặt lại lề trước khi đổi công cụ.'),'');
+ assert.equal(withoutPendingCropError('Áp dụng hoặc đặt lại khung cắt đang xem trước khi xoay.'),'');
+ assert.equal(withoutPendingCropError('Khung cắt chưa áp dụng. Áp dụng cắt lề trước khi xuất PDF an toàn.'),'');
+ assert.equal(withoutPendingCropError('Không thể tải PDF.'),'Không thể tải PDF.');
+ assert.equal(withoutPendingCropError('Nhập lề cần cắt.'),'Nhập lề cần cắt.');
 });

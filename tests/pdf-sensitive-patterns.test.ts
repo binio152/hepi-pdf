@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findSensitiveMatches as find,parseSensitiveTerms,type SensitiveField} from '../src/pdf-sensitive-patterns.ts';
+import {findSensitiveMatches as find,parseSensitiveTerms,hasUncoveredSensitiveHits,type SensitiveField} from '../src/pdf-sensitive-patterns.ts';
 const check=(s:string,field:SensitiveField,expected:string[],customTerms?:string[])=>{
  const hits=find(s,{fields:[field],customTerms});
  assert.deepEqual(hits.map(h=>s.slice(h.start,h.end)),expected,s);
@@ -59,4 +59,16 @@ test('explicit tax labels win over phone in every field selection without hiding
    }
   }
  }
+});
+
+
+test('uncovered-sensitive export guard respects selected page scope and complete masks',()=>{
+ const hits=[{pageId:'page-1',covered:false},{pageId:'page-2',covered:true},{pageId:'page-3',covered:false}];
+ const isApplied=(hit:typeof hits[number])=>hit.covered;
+ assert.equal(hasUncoveredSensitiveHits(hits,isApplied),true);
+ assert.equal(hasUncoveredSensitiveHits(hits,isApplied,new Set(['page-1'])),true);
+ assert.equal(hasUncoveredSensitiveHits(hits,isApplied,new Set(['page-2'])),false);
+ assert.equal(hasUncoveredSensitiveHits(hits,isApplied,new Set(['page-3','page-2'])),true);
+ assert.equal(hasUncoveredSensitiveHits(hits,isApplied,new Set(['unscanned'])),false);
+ assert.equal(hasUncoveredSensitiveHits([],isApplied),false);
 });

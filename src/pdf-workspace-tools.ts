@@ -25,3 +25,19 @@ export function isImageInput(selectedMode:string,append:boolean,appendImages:boo
  * deliberately not part of this routing policy; it controls layout only. */
 export type WorkspaceEntryMode='edit'|'merge'|'organize'|'split'|'images'|'toimage'|'textout'|'compress'|'numbers'|'watermark'|'ocr'|'phone'|'crop'|'search'|'workflow';
 export function workspaceEntryPlan(mode:WorkspaceEntryMode,mainImport=false,utility?:'pages'|'documents'){return {mode,workspace:true as const,accept:mode==='images'?'image/png,image/jpeg':'application/pdf,.pdf',multiple:!utility&&(mainImport||mode==='merge'||mode==='images'),openTools:!mainImport,utility:utility??null}}
+
+/** Page insertion and duplication share the absolute editor/export limit. */
+export function canAddWorkspacePages(count:number,added=1){return Number.isSafeInteger(count)&&count>=0&&Number.isSafeInteger(added)&&added>0&&count+added<=1500}
+
+/** Some native scan/render helpers sort or deduplicate requested source
+ * indexes. Reuse a reader only for an unmodified, strictly ordered source
+ * slice. Reordered/duplicate logical draft pages must be materialized. */
+export function canReuseRawDraftPages(pages:readonly {source?:object;index:number;rotation:number;crop?:unknown;overlays:readonly unknown[]}[]){
+ const source=pages[0]?.source;
+ return !!source&&pages.every((page,i)=>page.source===source&&page.rotation===0&&!page.crop&&!page.overlays.length&&(!i||pages[i-1].index<page.index));
+}
+
+/** Clearing/applying a pending crop resolves only related guard messages. */
+export function withoutPendingCropError(error:string){
+ return ['Lề đang xem trước chưa được áp dụng.','Áp dụng hoặc đặt lại khung cắt đang xem trước','Áp dụng hoặc đặt lại lề đang xem trước.','Khung cắt chưa áp dụng.'].some(prefix=>error.startsWith(prefix))?'':error;
+}

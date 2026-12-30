@@ -39,3 +39,12 @@ export function partFilename(kind:LargeKind,units:readonly (readonly number[])[]
  const page=units[index],extension=kind==='ocr-txt'||kind==='native-txt'?'txt':kind==='pdf-images'?'zip':'pdf';
  return 'hepi-'+(kind==='ocr-txt'?'ocr':kind==='native-txt'?'text':kind==='pdf-images'?'anh':kind==='native-split'?'tach':'nen')+'-'+String(index+1).padStart(3,'0')+'-trang-'+(page[0]+1)+'-'+(page.at(-1)!+1)+'.'+extension;
 }
+
+/** V0.10.10 could silently reorder/deduplicate a workspace OCR stage or
+ * lose catalog data in an edited native split. Do not resume those old draft
+ * identities as current. Stored outputs remain available under their old job. */
+export function workspaceLargePlanTag(kind:LargeKind,pristineNative:boolean){
+ if(kind==='pdf-images')return 'workspace-image-plan-v1';
+ const version=kind==='ocr-txt'||kind==='native-split'&&!pristineNative?2:1;
+ return 'workspace-'+kind+'-plan-v'+version;
+}

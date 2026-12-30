@@ -26,3 +26,7 @@
 .large-task-pick .btn[aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:var(--accent-soft);font-weight:700}
 @media(max-width:360px){.large-task-pick .btn{font-size:.76rem;padding:7px 4px}}
 .large-pdf .batch-options>label select,.large-pdf .batch-options>label input{min-height:44px;padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink);font-size:.9rem}
+
+.large-conflict{margin-bottom:1rem}.large-conflict .btn{height:auto;min-height:44px;white-space:normal;overflow-wrap:anywhere;text-align:center}.large-conflict .btn svg{flex:none}
+
+.large-draft-grid{grid-template-columns:minmax(0,1fr)}.large-draft-name{overflow-wrap:anywhere}.large-resume-note{font-size:.82rem;color:var(--muted)}.large-resume-note summary{cursor:pointer;padding:4px 0}.large-resume-note p{margin-top:6px}@media(max-width:740px){.large-draft{gap:10px}.large-draft .batch-hero-icon{width:42px;height:42px;border-radius:10px}.large-draft .batch-heading{gap:10px}.large-draft .batch-heading h1{font-size:1.45rem}.large-draft .batch-card{padding:14px}}

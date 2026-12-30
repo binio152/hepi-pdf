@@ -112,3 +112,21 @@ test('500 MiB absolute limit and 250 MiB mobile warning without giant allocation
  assert.deepEqual(validatePdfBudget(PDF_MAX_INPUT_BYTES,1500),{mobileWarning:true});
  assert.throws(()=>validatePdfBudget(PDF_MAX_INPUT_BYTES+1,500),{code:'file_limit'});assert.throws(()=>validatePdfBudget(1,1501),{code:'page_limit'});
 });
+
+
+test('copying pages refuses material catalog data loss while intact rotation preserves source structures',async()=>{
+ const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([310,410]);
+ await doc.attach(new TextEncoder().encode('SYNTHETIC supplemental file'),'supplement.txt',{mimeType:'text/plain'});
+ doc.catalog.set(PDFName.of('OCProperties'),doc.context.obj({OCGs:[],D:{}}));
+ doc.catalog.set(PDFName.of('PageLabels'),doc.context.obj({Nums:[0,{P:'Synthetic-',S:PDFName.of('D')}]}));
+ const bytes=await doc.save(),original=bytes.slice();
+ const inputs=[{bytes,pageIndex:0},{bytes,pageIndex:1}];
+ const unchanged=await assemblePdf(inputs);assert.deepEqual(unchanged,bytes);
+ const intact=await PDFDocument.load(await assemblePdf([{...inputs[0],rotation:90},inputs[1]]));
+ assert.equal(intact.getPage(0).getRotation().angle,90);
+ for(const key of ['Names','OCProperties','PageLabels'])assert(intact.catalog.has(PDFName.of(key)),key);
+ await assert.rejects(()=>extractPages(bytes,[0]),{code:'catalog_copy_unsupported'});
+ await assert.rejects(()=>mergePdfs([bytes,bytes]),{code:'catalog_copy_unsupported'});
+ await assert.rejects(()=>assemblePdf([...inputs].reverse()),{code:'catalog_copy_unsupported'});
+ assert.deepEqual(bytes,original);
+});

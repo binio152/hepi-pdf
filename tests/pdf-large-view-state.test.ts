@@ -75,3 +75,19 @@ test('automatic download requires complete foreground job and active non-aborted
  const {shouldAutoDownload}=await import('../src/pdf-large-view-state.ts');const completed={...original,parts:[...original.parts,{size:1,sha256:hash('d'),type:'application/zip'}]};const ctrl=new AbortController();
  assert(shouldAutoDownload(completed,ctrl.signal,true,'visible'));assert(!shouldAutoDownload(original,ctrl.signal,true,'visible'));assert(!shouldAutoDownload(completed,ctrl.signal,true,'hidden'));assert(!shouldAutoDownload(completed,ctrl.signal,false,'visible'));ctrl.abort();assert(!shouldAutoDownload(completed,ctrl.signal,true,'visible'));
 });
+
+
+test('workspace OCR and edited native split plan revisions prevent old unsafe checkpoints from being adopted',async()=>{
+ const {workspaceLargePlanTag}=await import('../src/pdf-large-plan.ts');
+ assert.equal(workspaceLargePlanTag('ocr-txt',false),'workspace-ocr-txt-plan-v2');
+ assert.equal(workspaceLargePlanTag('ocr-txt',true),'workspace-ocr-txt-plan-v2');
+ assert.equal(workspaceLargePlanTag('native-split',false),'workspace-native-split-plan-v2');
+ assert.equal(workspaceLargePlanTag('native-split',true),'workspace-native-split-plan-v1');
+ assert.equal(workspaceLargePlanTag('pdf-images',false),'workspace-image-plan-v1');
+ assert.equal(workspaceLargePlanTag('raster-pdf',false),'workspace-raster-pdf-plan-v1');
+ assert.equal(workspaceLargePlanTag('native-txt',false),'workspace-native-txt-plan-v1');
+ const old=await fingerprintValue(['workspace-ocr-txt-plan-v1','same-draft']);
+ const revised=await fingerprintValue([workspaceLargePlanTag('ocr-txt',false),'same-draft']);
+ assert.notEqual(old,revised);
+ assert(savedLargeJobPresentation({...original,kind:'ocr-txt',source:old},revised,'ocr-txt').mismatched);
+});

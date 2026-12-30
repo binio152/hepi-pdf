@@ -78,12 +78,16 @@ export function createLargeDocumentSession(file:Blob,settings:LargeSettings,devi
  if(settings.kind==='native-split'){
   let session:typeof import('./pdf-native-split-client')|undefined;
   let native:ReturnType<(typeof import('./pdf-native-split-client'))['createNativeSplitSession']>|undefined,closed=false;
+  async function getNative(signal?:AbortSignal){
+   if(closed)throw Error('Phiên xử lý đã đóng.');checkAbort(signal);
+   session??=await import('./pdf-native-split-client');checkAbort(signal);if(closed)throw Error('Phiên xử lý đã đóng.');
+   return native??=session.createNativeSplitSession(file,constrained,settings.maxPartBytes);
+  }
   return {
+   async preflight(signal?:AbortSignal){await (await getNative(signal)).validate(signal);checkAbort(signal)},
    async process(indices:number[],signal?:AbortSignal,progress?:(done:number,total:number)=>void,onStatus?:(status:string)=>void){
-    if(closed)throw Error('Phiên xử lý đã đóng.');checkAbort(signal);
-    session??=await import('./pdf-native-split-client');checkAbort(signal);if(closed)throw Error('Phiên xử lý đã đóng.');
-    native??=session.createNativeSplitSession(file,constrained,settings.maxPartBytes);onStatus?.('Đang tách trang PDF gốc…');
-    try{const blob=await native.part(indices,signal);checkAbort(signal);progress?.(indices.length,indices.length);return blob}
+    const active=await getNative(signal);onStatus?.('Đang tách trang PDF gốc…');
+    try{const blob=await active.part(indices,signal);checkAbort(signal);progress?.(indices.length,indices.length);return blob}
     catch(e){if(e instanceof Error&&e.name==='NativeSplitPartBudgetError')throw new LargePartBudgetError(e.message);throw e}
    },
    async close(){closed=true;native?.close();native=undefined}

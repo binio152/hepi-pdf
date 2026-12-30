@@ -42,6 +42,10 @@ function assertPageCopySafe(doc:PDFDocument){
  // pdf-lib copies page dictionaries, not the document's destination tree.
  // It can leave cross-page link targets detached from the new page tree.
  const outline=doc.catalog.lookupMaybe(key('Outlines'),PDFDict),destinations=doc.catalog.lookupMaybe(key('Dests'),PDFDict),named=doc.catalog.lookupMaybe(key('Names'),PDFDict);
+ // Copying pages also discards data/visibility-affecting catalog structures.
+ // Reject on actual page copies only; intact whole-document operations retain them.
+ if(named?.has(key('EmbeddedFiles'))||['AF','Collection','OCProperties','PageLabels'].some(name=>doc.catalog.has(key(name))))
+  fail('catalog_copy_unsupported','PDF có tệp đính kèm, lớp hiển thị hoặc nhãn trang. Không thể sao chép trang mà vẫn bảo toàn dữ liệu; giữ nguyên tài liệu gốc.');
  const hasInternalLink=annotations.some(a=>a.get(key('Subtype'))?.toString()==='/Link'&&(a.has(key('Dest'))||a.lookupMaybe(key('A'),PDFDict)?.get(key('S'))?.toString()==='/GoTo'));
  if(outline?.has(key('First'))||!!destinations?.keys().length||named?.has(key('Dests'))||hasInternalLink)
   fail('navigation_copy_unsupported','PDF có dấu trang hoặc liên kết nội bộ. Không thể đổi thứ tự, nhân đôi, tách hoặc gộp mà vẫn bảo toàn điều hướng; hãy tạo bản PDF không cần điều hướng trước.');
@@ -279,9 +283,19 @@ export async function addPageNumbersToDocument(doc:PDFDocument,options:PageNumbe
  const pos=options.position??'bottom-center';
  for(const [i,page] of pages.entries()){
   if(signal?.aborted)throw new DOMException("Đã hủy thao tác.","AbortError");
-  isolatePageResources(page,doc);const p=info(page,i),w=font.widthOfTextAtSize(texts[i],size),x=pos.endsWith('left')?margin:pos.endsWith('right')?p.width-margin-w:(p.width-w)/2;
-  const y=pos.startsWith('top')?margin+size:p.height-margin;
-  drawLineOfText(page,p,font,texts[i],x,y,size,fill,1);
+  isolatePageResources(page,doc);const p=info(page,i);
+  const requestedWidth=font.widthOfTextAtSize(texts[i],size),requestedHeight=font.heightAtSize(size);
+  // Keep a small safety inset on tightly cropped slips. Use requested
+  // margins and size whenever possible; adapt only to avoid clipping.
+  const insetX=Math.min(2,p.width*.025),insetY=Math.min(2,p.height*.025);
+  const fittedSize=size*Math.min(1,(p.width-2*insetX)/requestedWidth,(p.height-2*insetY)/requestedHeight);
+  if(!Number.isFinite(fittedSize)||fittedSize<Math.min(size,6))fail('page_number_fit','Trang '+(i+1)+' quá nhỏ để đánh số đầy đủ và dễ đọc. Hãy rút ngắn nội dung hoặc khôi phục lề trang.');
+  const w=font.widthOfTextAtSize(texts[i],fittedSize),height=font.heightAtSize(fittedSize),ascent=font.heightAtSize(fittedSize,{descender:false}),descent=Math.max(0,height-ascent);
+  const marginX=Math.max(insetX,Math.min(margin,(p.width-w)/2)),marginY=Math.max(insetY,Math.min(margin,(p.height-height)/2));
+  const x=pos.endsWith('left')?marginX:pos.endsWith('right')?p.width-marginX-w:(p.width-w)/2;
+  const preferredY=pos.startsWith('top')?marginY+fittedSize:p.height-marginY;
+  const y=Math.max(insetY+ascent,Math.min(p.height-insetY-descent,preferredY));
+  drawLineOfText(page,p,font,texts[i],x,y,fittedSize,fill,1);
  }
 }
 export async function addPageNumbers(input:PdfBytes,options:PageNumberOptions={}):Promise<Uint8Array>{
@@ -291,12 +305,20 @@ export async function addWatermarkToDocument(doc:PDFDocument,options:WatermarkOp
  assertEditable(doc);
  if(!options.text?.trim()||options.text.length>200)fail('invalid_input','Nội dung dấu nước cần từ 1 đến 200 ký tự.');
  const font=await fontFor(doc,[options.text],options.fontBytes),fill=color(options.color,'#555555'),alpha=opacity(options.opacity,.22),size=finite(options.size??44,1,300,'Cỡ chữ'),angle=finite(options.angle??35,-360,360,'Góc xoay');
- const theta=angle*Math.PI/180;
+ const theta=angle*Math.PI/180,cos=Math.cos(theta),sin=Math.sin(theta);
+ const requestedWidth=font.widthOfTextAtSize(options.text,size),requestedHeight=font.heightAtSize(size);
+ const boxWidth=Math.abs(cos)*requestedWidth+Math.abs(sin)*requestedHeight,boxHeight=Math.abs(sin)*requestedWidth+Math.abs(cos)*requestedHeight;
  for(const [i,page] of doc.getPages().entries()){
   if(signal?.aborted)throw new DOMException("Đã hủy thao tác.","AbortError");
-  isolatePageResources(page,doc);const p=info(page,i),width=font.widthOfTextAtSize(options.text,size);
-  // Center along the angled baseline in visible coordinates.
-  drawLineOfText(page,p,font,options.text,p.width/2-Math.cos(theta)*width/2,p.height/2+Math.sin(theta)*width/2,size,fill,alpha,angle);
+  isolatePageResources(page,doc);const p=info(page,i);
+  // Keep the full rotated glyph box in the visible crop box, not merely
+  // its baseline. Retain the chosen font size if it fits; scale on smaller
+  // pages and fail explicitly rather than silently clipping readable text.
+  const fittedSize=size*Math.min(1,p.width*.9/boxWidth,p.height*.9/boxHeight);
+  if(!Number.isFinite(fittedSize)||fittedSize<Math.min(size,6))fail('watermark_fit','Trang '+(i+1)+' quá nhỏ để đặt dấu chìm đầy đủ và dễ đọc. Hãy rút ngắn nội dung.');
+  const width=font.widthOfTextAtSize(options.text,fittedSize),ascent=font.heightAtSize(fittedSize,{descender:false}),height=font.heightAtSize(fittedSize);
+  const centerY=(height-2*ascent)/2;
+  drawLineOfText(page,p,font,options.text,p.width/2-cos*width/2-sin*centerY,p.height/2+sin*width/2-cos*centerY,fittedSize,fill,alpha,angle);
  }
  }
 export async function addWatermark(input:PdfBytes,options:WatermarkOptions):Promise<Uint8Array>{

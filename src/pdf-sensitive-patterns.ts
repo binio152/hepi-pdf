@@ -14,6 +14,11 @@ export type SensitiveField=typeof SENSITIVE_FIELDS[number]['id'];
 export type SensitiveMatch={start:number;end:number;label:string;field:SensitiveField};
 export type SensitiveSelection={fields:readonly SensitiveField[];customTerms?:readonly string[]};
 export const MAX_CUSTOM_TERMS=12,MAX_CUSTOM_TERM_LENGTH=160;
+/** Narrow export warnings to detected, unmasked hits on the pages being
+ * exported. Omitting the scope preserves the whole-document check. */
+export function hasUncoveredSensitiveHits<T extends {pageId:string}>(hits:readonly T[],isApplied:(hit:T)=>boolean,pageIds?:ReadonlySet<string>){
+ return hits.some(hit=>(!pageIds||pageIds.has(hit.pageId))&&!isApplied(hit));
+}
 export function parseSensitiveTerms(input:string){
  const terms=[...new Map(input.split(/\r?\n/u).map(s=>s.trim()).filter(Boolean).map(s=>[foldPdfQuery(s),s])).values()];
  if(terms.length>MAX_CUSTOM_TERMS||terms.some(s=>s.length>MAX_CUSTOM_TERM_LENGTH))throw Error('Tối đa 12 cụm chữ, mỗi cụm tối đa 160 ký tự.');

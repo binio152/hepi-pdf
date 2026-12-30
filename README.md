@@ -198,3 +198,14 @@ Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. 
 - Quy trình nhanh chạy thẳng từ thiết lập; tab xem lại là tùy chọn. Các xác nhận liên quan đến vùng che, thay bản thảo và loại bỏ dữ liệu vẫn giữ.
 - Chia toàn bộ PDF tự tạo các phần và ZIP với luồng tiến trình chung; hỗ trợ bản thảo đã chỉnh sửa trong giới hạn bộ nhớ. Khi vượt ngân sách, vẫn có thể chọn trang hoặc tách từng phần an toàn. Tác vụ hàng loạt nhiều tệp và phục hồi công việc lớn giữ không gian riêng.
 - Lối tắt Trang nâng cao / Tài liệu & dữ liệu mở PDF làm bản thảo trước, đi vào tiện ích tương ứng và quay lại đúng Workspace. Không lưu tệp gốc khi khôi phục qua tải lại.
+
+
+## V0.10.11 — bảo toàn bản thảo và đơn giản xuất theo đoạn
+
+- Tách trang đã chọn yêu cầu áp dụng hoặc đặt lại lề xem trước và cảnh báo vùng thông tin đã dò nhưng chưa che trên đúng các trang sắp xuất. Không vượt 1.500 trang khi chèn/nhân đôi.
+- Tách PDF theo đoạn kiểm tra cấu trúc nguồn trước khi tạo tiến trình mới, kể cả bản thảo đã sửa. Không sao chép trang làm mất tệp đính kèm, lớp hiển thị hoặc nhãn trang; thao tác xoay nguyên tài liệu vẫn giữ cấu trúc.
+- OCR/nén ảnh theo đoạn của bản thảo đảo hoặc nhân đôi trang xử lý đúng thứ tự và số trang đã chỉnh. Tiến trình OCR và tách bản thảo đã sửa từ V0.10.10 vẫn tải riêng được nhưng không tái dùng như kết quả hiện tại của kế hoạch mới.
+- Trên mobile, cắt lề có lối đóng bảng để kéo khung, áp dụng trực tiếp và tự dọn cảnh báo lề đã xử lý. Trang xuất theo đoạn từ bản thảo gọn hơn; kết quả công việc cũ có nút dọn riêng sau xác nhận để chuyển tới tác vụ mới. Thông báo thao tác không chặn nút khi người dùng bấm liên tục.
+
+- Dấu chìm và số trang tự điều chỉnh cỡ chữ/lề nếu không vừa khung trang đã cắt/xoay; giữ đủ nội dung và vẫn từ chối trang quá nhỏ thay vì cắt mất chữ.
+- Kiểm thử tổ hợp thực tế: 6 cấu hình góc xoay/phạm vi/lề/vị trí số trang; nhân đôi một/nhiều trang; chuỗi chỉnh sửa và ZIP 12/37/96 trang nguồn; dừng/khôi phục thử khi thiếu dung lượng hoặc dữ liệu hỏng; che ảnh và dùng kết quả tiếp tục. Bộ thử trình duyệt riêng kiểm tra OCR và nén ảnh đúng thứ tự với trang đảo/nhân đôi (4 ảnh tổng hợp, OCR lại sau nén). Không khẳng định hiệu năng trên thiết bị vật lý từ mô phỏng.
