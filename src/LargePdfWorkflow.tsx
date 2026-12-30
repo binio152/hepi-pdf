@@ -62,7 +62,8 @@ function etaLabel(ms:number|undefined){if(ms===undefined)return '';const seconds
 /** A captured, unmasked editor draft stays in RAM in its parent. The job only
  * stores derived output and opaque identity; raw source cannot substitute it. */
 export type LargeDraftInput={name:string;size:number;count:number;range:string;format:LargeSettings['format'];kind?:LargeKind;options?:Partial<Pick<LargeSettings,'language'|'enhance'|'quality'>>;fingerprint:(signal:AbortSignal)=>Promise<string>;process:(indices:number[],settings:LargeSettings,signal?:AbortSignal,progress?:(done:number,total:number)=>void)=>Promise<Blob>};
-export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraft=false}:{onClose:()=>void;initialKind?:LargeKind;draft?:LargeDraftInput;returnToDraft?:boolean}){
+export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraft=false,onContinuePdf}:{onClose:()=>void;initialKind?:LargeKind;draft?:LargeDraftInput;returnToDraft?:boolean;onContinuePdf?:(blob:Blob,name:string)=>Promise<boolean>}){
+ const [requestedDraft,setRequestedDraft]=useState(draft);
  const [store,setStore]=useState<LocalJobStore|null>(null),[job,setJob]=useState<JobManifest|null>(null),[file,setFile]=useState<File|null>(null),[count,setCount]=useState(draft?.count??0);
  const requestedSettings=()=>({...defaultSettings,kind:draft?.kind??initialKind??defaultSettings.kind,format:draft?.format??defaultSettings.format,...draft?.options});
  const [settings,setSettings]=useState<LargeSettings>(requestedSettings),[range,setRange]=useState(draft?.range??''),[consent,setConsent]=useState(false);
@@ -76,7 +77,7 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
   if(m){
    const restored=await restoreSettings(m);if(!live.current||signal?.aborted)return;
    setRange(rangeString(m.units));setSettings(restored);
-  }else{setSettings(requestedSettings());setRange(draft?.range??'');setConsent(false)}
+  }else{setSettings(requestedSettings());setRange(draft?.range??'');setConsent(false);setRequestedDraft(draft)}
  }
  async function load(){
   loadAbort.current?.abort();const controller=new AbortController();loadAbort.current=controller;setLoading(true);
@@ -140,6 +141,7 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
    const units=existing?.units??makeLargeUnits(indices,profile.batchSize);
    const identity={kind:chosen.kind,source,params,units};
    const m=existing??await createLocalJob(store,identity);
+   if(!existing&&draft)setRequestedDraft({...draft,range,format:chosen.format,options:{language:chosen.language,quality:chosen.quality,enhance:chosen.enhance}});
    setJob(m);setSettings(chosen);
    let completed=m.parts.length,committed=donePages(m),etaMs:number|undefined,firstCommit=committed,startedAt=performance.now(),all=totalPages(m);
    // Static caching starts opportunistically on entry. Native/raster work
@@ -187,6 +189,8 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
    setStatus(result.combinedPdfFallback?'Đã yêu cầu tải một ZIP gồm các phần PDF. Tệp PDF tổng vượt ngân sách ghép an toàn của thiết bị.':'Đã yêu cầu tải tệp '+(result.format==='text'?'TXT':result.format==='pdf'?'PDF':'ZIP')+' tổng. Kiểm tra thư mục tải xuống trước khi xóa tiến trình.')
   })
  }
+ async function continueFromPart(index:number){if(!job||!store||!onContinuePdf||!['native-split','raster-pdf'].includes(job.kind))return;await guarded(async signal=>{const blob=await readLargePartForDownload(store,job,index,signal);if(blob.type!=='application/pdf')throw Error('Đoạn không phải PDF.');if(!signal.aborted&&live.current)await onContinuePdf(blob,partFilename(job.kind as LargeKind,job.units,index))})}
+ async function continueFromCombined(){if(!job||!store||!onContinuePdf||!canMergeLargeRaster(job,localLargeDevice()))return;await guarded(async signal=>{const result=await exportLargeResult(store,job,{signal,device:localLargeDevice(),onProgress:(done,total)=>{if(live.current)setActivity({phase:'export',current:done,total,doneInPart:0,partPages:0})}});try{if(result.format!=='pdf')throw Error('Bản tổng vượt ngân sách ghép; mở từng đoạn PDF.');if(!signal.aborted&&live.current)await onContinuePdf(result.blob,result.name)}finally{await result.dispose()}})}
  async function discard(){
   if(!store)return;
   const expected=job;
@@ -206,7 +210,7 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
  let profile:ReturnType<typeof largeProfile>|null=null,selected=0,profileError='';
  if((file||draft)&&count)try{profile=largeProfile(draft?.size??file!.size,count,settings.kind,localLargeDevice());selected=largePages(range,count,profile.maxPages).length}catch(e){profileError=message(e)}
  const ready=!!job&&job.parts.length===job.units.length;
- const presentation=savedLargeJobPresentation(job,sourceHash,initialKind,draft,settings.format,settings);
+ const presentation=savedLargeJobPresentation(job,sourceHash,initialKind,requestedDraft,settings.format,settings);
  const storedBytes=job?.parts.reduce((n,p)=>n+p.size,0)??0;
  const resultLabel=job?.kind==='raster-pdf'?(canMergeLargeRaster(job,localLargeDevice())?'Tải PDF tổng':'Tải ZIP gồm các phần PDF'):job?.kind==='pdf-images'?'Tải ZIP toàn bộ ảnh':job?.kind==='native-split'?'Tải ZIP gồm các phần PDF':'Tải TXT tổng';
  return <div className="app home-app"><header className="topbar"><button className="brand-button" onClick={onClose} disabled={busy} aria-label="Về trang chủ Hepi PDF"><Brand/></button><span className="header-privacy">Xử lý trên thiết bị</span><button className="btn" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {draft||returnToDraft?'Quay lại bản thảo':'Trang chủ'}</button></header>
@@ -245,8 +249,8 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
  {activity?.phase==='process'&&<div className="large-activity"><span>Đang xử lý đoạn hiện tại: {activity.doneInPart}/{activity.partPages} trang</span>{activity.etaMs!==undefined&&activity.current<activity.total&&<small>Ước tính còn khoảng {etaLabel(activity.etaMs)} (có thể thay đổi)</small>}</div>}
  {activity?.phase==='retry'&&<div className="large-activity" role="status"><span>{activity.retry?.offline?'Đang chờ mạng phục hồi':'Đang thử lại tải thành phần xử lý'} · {activity.retry?.attempt}/{activity.retry?.maxRetries}</span><small>Tiến trình đã xác minh không mất; có thể tạm dừng.</small></div>}
  {activity?.phase==='export'&&<div className="large-activity"><progress max={activity.total} value={activity.current} aria-label="Đang ghép tệp"/><span>Chuẩn bị kết quả: {activity.current}/{activity.total} đoạn</span></div>}
- {ready&&<div className="large-final-actions"><button className="btn primary" disabled={busy||loading} onClick={()=>void downloadAll()}><Download size={18}/> {resultLabel}{presentation.oldResult?' (đã lưu)':''}</button>{job.kind==='raster-pdf'&&canMergeLargeRaster(job,localLargeDevice())&&<button className="btn" disabled={busy||loading} onClick={()=>void downloadAll('archive')}>Tải ZIP dự phòng</button>}</div>}
- {job.parts.length>0&&<details className="large-parts-details"><summary>Các phần đã lưu ({job.parts.length}) · tải riêng khi cần</summary><ul className="batch-files large-parts">{job.parts.map((part,i)=><li key={i}><div><strong>Đoạn {i+1} · trang {rangeString([job.units[i]])}</strong><small>{size(part.size)}{downloads.has(i)?' · đã yêu cầu tải':''}</small></div><button className="btn" disabled={busy||loading} onClick={()=>void downloadPart(i)}><Download size={17}/> Tải</button></li>)}</ul></details>}
+ {ready&&<div className="large-final-actions">{onContinuePdf&&canMergeLargeRaster(job,localLargeDevice())&&<button className="btn" disabled={busy||loading} onClick={()=>void continueFromCombined()}>Dùng PDF tổng để tiếp tục</button>}<button className="btn primary" disabled={busy||loading} onClick={()=>void downloadAll()}><Download size={18}/> {resultLabel}{presentation.oldResult?' (đã lưu)':''}</button>{job.kind==='raster-pdf'&&canMergeLargeRaster(job,localLargeDevice())&&<button className="btn" disabled={busy||loading} onClick={()=>void downloadAll('archive')}>Tải ZIP dự phòng</button>}</div>}
+ {job.parts.length>0&&<details className="large-parts-details"><summary>Các phần đã lưu ({job.parts.length}) · tải riêng khi cần</summary><ul className="batch-files large-parts">{job.parts.map((part,i)=><li key={i}><div><strong>Đoạn {i+1} · trang {rangeString([job.units[i]])}</strong><small>{size(part.size)}{downloads.has(i)?' · đã yêu cầu tải':''}</small></div><button className="btn" disabled={busy||loading} onClick={()=>void downloadPart(i)}><Download size={17}/> Tải</button>{onContinuePdf&&['native-split','raster-pdf'].includes(job.kind)&&<button className="btn" disabled={busy||loading} onClick={()=>void continueFromPart(i)}>Mở đoạn</button>}</li>)}</ul></details>}
  <p className="batch-hint">Kết quả tổng được ghi theo khối nếu có OPFS. Bản tổng tạm được giữ đến khi bạn xác nhận đã kiểm tra tệp tải xuống và xóa tiến trình; tệp đang tải ở tab khác không bị gián đoạn. Nếu đóng trang trước khi dọn, bản tổng bỏ quên quá 24 giờ sẽ được dọn khi mở lại công cụ. Các phần đã lưu vẫn tải riêng được.</p>
  <button className="btn" disabled={busy||loading} onClick={()=>void discard()}><Trash2 size={17}/> Hủy / xóa tiến trình</button>
  </section>}

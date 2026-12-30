@@ -165,3 +165,12 @@ Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. 
 - Khi xuất tài liệu lớn đã che, tự lập kế hoạch theo ngân sách thiết bị; xác nhận lưu cục bộ và rà từng đoạn trước khi xử lý. Sau khi hoàn tất bản PDF an toàn, nút tiếp tục mở đúng bản ảnh đã che làm tài liệu mới, không dùng dữ liệu nguồn cũ. Bản gốc trên máy không thay đổi. Nếu quá ngân sách ghép, tải đoạn riêng.
 - Không tự chia thao tác cần toàn bộ cấu trúc PDF như tối ưu cấu trúc, biểu mẫu, gộp, OCR PDF tìm kiếm được hoặc DOCX. Các giới hạn an toàn riêng vẫn áp dụng.
 - Desktop: kéo hai ranh giới sidebar hoặc dùng phím mũi tên. Thanh phải mặc định rộng 140% nếu đủ không gian. Công cụ phụ chuyển vào thanh bên phải; mobile giữ ngăn Trang/Công cụ/Xuất.
+
+## V0.10.7 — làm nhiều thao tác mà không mở tệp lại
+
+- Mỗi PDF kết quả có thể dùng làm bản thảo mới ngay từ màn xem trước. Công cụ tiếp theo dùng đúng bytes của kết quả, không phải tệp gốc; bản thảo cũ chỉ đóng khi bản mới đọc thành công. Với vùng che, chỉ bản đã rà và xuất an toàn được dùng tiếp.
+- Trang nâng cao và Tiện ích tài liệu mở bằng bản thảo hiện tại, tự chọn PDF nguồn; có thể quay lại bản thảo hoặc dùng PDF kết quả để tiếp tục. Giới hạn và kiểm tra cấu trúc vẫn giữ.
+- Với xử lý theo đoạn, mở trực tiếp đoạn PDF đã xác minh hoặc PDF tổng khi đủ ngân sách. Tiến trình lưu không bị tự xóa; người dùng có thể dọn sau khi kiểm tra. Kết quả TXT/ảnh/ZIP vẫn là đầu ra tải xuống.
+- Thanh nhóm công cụ và các tab ngữ cảnh bên phải đồng bộ, nằm ngang, cuộn cục bộ nếu hẹp.
+
+- Bảo mật chỉ còn Thủ công / Dò / Rà ở thanh tab chính. Tệp lớn tự lập kế hoạch và hiện tiến trình; lối vào Tiến trình đã lưu chỉ dành cho khôi phục hoặc dọn dữ liệu.

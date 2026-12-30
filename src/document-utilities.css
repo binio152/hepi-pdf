@@ -57,3 +57,4 @@
 .du-file-button{display:inline-flex;align-items:center;gap:7px;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:9px 13px;background:var(--accent-soft);color:var(--accent);font-weight:650;cursor:pointer}
 .du-file-input:focus-visible+.du-file-button{outline:3px solid var(--accent);outline-offset:2px}
 .du-file-input:disabled+.du-file-button{opacity:.45;cursor:not-allowed}
+.du-result-continue{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}

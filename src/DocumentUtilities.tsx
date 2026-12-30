@@ -43,8 +43,9 @@ function FieldControl({field,value,onChange,disabled,index}:{field:FormField;val
  }
  return <div className="du-field">{label}<strong className="du-muted">Không thể chỉnh sửa</strong></div>
 }
-export default function DocumentUtilities({onClose}:{onClose:()=>void}){
- const [tab,setTab]=useState<Tab>('metadata'),[file,setFile]=useState<File|null>(null),[second,setSecond]=useState<File|null>(null);
+export default function DocumentUtilities({onClose,initialFile,onContinue}:{onClose:()=>void;initialFile?:File;onContinue?:(blob:Blob,name:string)=>Promise<boolean>}){
+ const [lastPdf,setLastPdf]=useState<{bytes:Uint8Array;name:string}|null>(null);
+ const [tab,setTab]=useState<Tab>('metadata'),[file,setFile]=useState<File|null>(initialFile??null),[second,setSecond]=useState<File|null>(null);
  const [meta,setMeta]=useState<DocumentMetadata|null>(null),[metaDraft,setMetaDraft]=useState<MetadataValues>(emptyMeta);
  const [form,setForm]=useState<FormInspection|null>(null),[formDraft,setFormDraft]=useState<Map<string,FormValue>>(new Map());
  const [busy,setBusy]=useState(false),[canceling,setCanceling]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[progress,setProgress]=useState('');
@@ -52,13 +53,13 @@ export default function DocumentUtilities({onClose}:{onClose:()=>void}){
  const job=useRef<AbortController|null>(null),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;job.current?.abort()}},[]);
  const locked=busy||!file;
- const selectTab=(id:Tab)=>{if(busy)return;setTab(id);setSummary('');setNotice('');setError('')};
+ const selectTab=(id:Tab)=>{if(busy)return;setTab(id);setLastPdf(null);setSummary('');setNotice('');setError('')};
  const tabKey=(e:KeyboardEvent<HTMLButtonElement>,id:Tab)=>{
   const at=tabs.findIndex(v=>v.id===id);let next=at;
   if(e.key==='ArrowRight')next=(at+1)%tabs.length;else if(e.key==='ArrowLeft')next=(at+tabs.length-1)%tabs.length;else if(e.key==='Home')next=0;else if(e.key==='End')next=tabs.length-1;else return;
   e.preventDefault();const dest=tabs[next].id;selectTab(dest);document.getElementById('du-tab-'+dest)?.focus();
  };
- const clear=()=>{setMeta(null);setMetaDraft(emptyMeta());setForm(null);setFormDraft(new Map());setNotice('');setError('');setProgress('');setSummary('');setResetAck(false);setFlattenAck(false)};
+ const clear=()=>{setLastPdf(null);setMeta(null);setMetaDraft(emptyMeta());setForm(null);setFormDraft(new Map());setNotice('');setError('');setProgress('');setSummary('');setResetAck(false);setFlattenAck(false)};
  const select=(event:ChangeEvent<HTMLInputElement>,other=false)=>{
   if(job.current)return;const next=event.target.files?.[0]??null;
   if(other)setSecond(null);else{setFile(null);clear()}
@@ -67,7 +68,7 @@ export default function DocumentUtilities({onClose}:{onClose:()=>void}){
   catch(e){setError(e instanceof Error?e.message:'Tệp không hợp lệ.')}
  };
  const run=async(task:(signal:AbortSignal)=>Promise<void>)=>{
-  if(!file||job.current)return;const controller=new AbortController();job.current=controller;setBusy(true);setCanceling(false);setNotice('');setError('');setSummary('');setProgress('Đang đọc tệp…');
+  if(!file||job.current)return;const controller=new AbortController();job.current=controller;setLastPdf(null);setBusy(true);setCanceling(false);setNotice('');setError('');setSummary('');setProgress('Đang đọc tệp…');
   try{await task(controller.signal);checkAbort(controller.signal)}
   catch(e){if(mounted.current){if(controller.signal.aborted)setNotice('Đã hủy. Không tạo kết quả.');else setError(e instanceof Error?e.message:'Không thể xử lý tài liệu.')}}
   finally{if(job.current===controller)job.current=null;if(mounted.current){setBusy(false);setCanceling(false);setProgress('')}}
@@ -80,7 +81,7 @@ export default function DocumentUtilities({onClose}:{onClose:()=>void}){
   try{checkAbort(signal);validateUtilityBudget(input.size,doc.numPages);return await task(doc)}
   finally{signal.removeEventListener('abort',abort);await doc.destroy().catch(()=>{})}
  };
- const save=(value:Uint8Array|string,suffix:string,type:string,signal:AbortSignal)=>{checkAbort(signal);if(!mounted.current||!file)return;download(value,safeBase(file.name)+suffix,type);setNotice('Đã tạo tệp kết quả riêng. Tệp gốc không thay đổi.')};
+ const save=(value:Uint8Array|string,suffix:string,type:string,signal:AbortSignal)=>{checkAbort(signal);if(!mounted.current||!file)return;const name=safeBase(file.name)+suffix;if(type==='application/pdf'&&value instanceof Uint8Array&&onContinue){setLastPdf({bytes:value,name});setNotice('Đã tạo PDF mới. Chọn tải hoặc dùng để tiếp tục.')}else{download(value,name,type);setNotice('Đã tạo tệp kết quả riêng. Tệp gốc không thay đổi.')}};
  const csv=(value:string,suffix:string,signal:AbortSignal)=>save(value,suffix+'.csv','text/csv;charset=utf-8',signal);
  const readMeta=()=>void run(async signal=>{const r=await inspectDocumentMetadata(await source(signal));checkAbort(signal);setMeta(r);setMetaDraft({...r.values});setNotice('Đã đọc thông tin tài liệu.')});
  const writeMeta=(reset=false)=>void run(async signal=>{
@@ -125,7 +126,7 @@ export default function DocumentUtilities({onClose}:{onClose:()=>void}){
   const rows=compareNativeText(a,b);csv(compareCsv(rows),'-so-sanh-chu',signal);setSummary(`${rows.filter(v=>v.status==='same_native_text').length} trang giống lớp chữ · ${rows.filter(v=>v.status==='different_native_text').length} khác · ${rows.filter(v=>v.status==='no_native_text').length} không có chữ ở cả hai · ${rows.filter(v=>v.status==='only_a'||v.status==='only_b').length} chỉ có ở một tệp.`);
  });
  return <main className="du-page">
-  <header className="du-header"><button type="button" className="du-back" disabled={busy} onClick={onClose}><ArrowLeft size={19} aria-hidden="true"/> Trang chủ</button><div><p className="du-kicker">HEPI PDF</p><h1>Tiện ích tài liệu</h1></div></header>
+  <header className="du-header"><button type="button" className="du-back" disabled={busy} onClick={onClose}><ArrowLeft size={19} aria-hidden="true"/> {initialFile?'Quay lại bản thảo':'Trang chủ'}</button><div><p className="du-kicker">HEPI PDF</p><h1>Tiện ích tài liệu</h1></div></header>
   <div className="du-shell"><div className="du-intro"><ShieldCheck size={21} aria-hidden="true"/><p>Xử lý trên thiết bị, không gửi tệp ra ngoài. Bản gốc và bản thảo editor không đổi. Tối đa 60 MiB, {UTILITY_MAX_PAGES} trang/tệp.</p></div>
   <div className="du-filebox"><label htmlFor="du-file-a" className="du-file-label"><input className="du-file-input" id="du-file-a" type="file" accept="application/pdf,.pdf" onChange={e=>select(e)} disabled={busy}/><span className="du-file-button"><FileText size={18} aria-hidden="true"/>{tab==='compare'?'Chọn PDF A':'Chọn PDF'}</span></label>{file&&<p className="du-filename">{file.name} · {mb(file.size)}</p>}</div>
   <div className="du-tabs" role="tablist" aria-label="Nhóm tiện ích">{tabs.map(({id,label,Icon})=><button key={id} role="tab" type="button" aria-selected={tab===id} aria-controls={'du-panel-'+id} id={'du-tab-'+id} tabIndex={tab===id?0:-1} disabled={busy} onKeyDown={e=>tabKey(e,id)} onClick={()=>selectTab(id)}><Icon size={18} aria-hidden="true"/>{label}</button>)}</div>
@@ -141,7 +142,7 @@ export default function DocumentUtilities({onClose}:{onClose:()=>void}){
   {tab==='compare'&&<ToolCard Icon={GitCompareArrows} title="So sánh lớp chữ hai PDF" description="So sánh văn bản Unicode theo số trang; không so ảnh, font, bố cục hoặc chữ viết tay. Trang không có chữ không được xem là giống nhau."><label className="du-file-label du-file-second" htmlFor="du-file-b"><input className="du-file-input" id="du-file-b" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={e=>select(e,true)}/><span className="du-file-button"><FileText size={18} aria-hidden="true"/>Chọn PDF B</span></label>{second&&<p className="du-filename">{second.name} · {mb(second.size)}</p>}<button className="du-primary" disabled={locked||!second} onClick={compare}>So sánh & tải CSV</button></ToolCard>}
   </section>
   {busy&&<div className="du-progress" role="status"><span>{canceling?'Đang hủy…':progress||'Đang xử lý…'}</span><button disabled={canceling} onClick={()=>{setCanceling(true);job.current?.abort()}}>Hủy</button></div>}
-  {error&&<p className="du-error" role="alert">{error}</p>}{notice&&<p className="du-notice" role="status">{notice}</p>}{summary&&<p className="du-summary">{summary}</p>}
+  {error&&<p className="du-error" role="alert">{error}</p>}{notice&&<p className="du-notice" role="status">{notice}</p>}{summary&&<p className="du-summary">{summary}</p>}{lastPdf&&<div className="du-result-continue"><button disabled={busy} onClick={()=>download(lastPdf.bytes,lastPdf.name,'application/pdf')}>Tải PDF</button><button className="du-primary" disabled={busy} onClick={()=>void onContinue?.(new Blob([new Uint8Array(lastPdf.bytes)],{type:'application/pdf'}),lastPdf.name)}>Dùng PDF này để tiếp tục</button></div>}
   {tab!=='metadata'&&<p className="du-footnote">CSV bảo vệ ô có thể kích hoạt công thức; kiểm tra dữ liệu/đường dẫn trước khi mở trong ứng dụng khác.</p>}</div>
  </main>
 }

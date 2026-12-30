@@ -10,17 +10,19 @@ const icons={duplicate:Copy,reverse:ArrowDownUp,duplex:ScanLine,insertBlank:Laye
 const defaults=(tool:PageUtilityId):PageUtilityOptions=>({tool,selection:'1',copies:1,reverseBacks:true,interval:1,includeLast:false,breakpoints:'1',paper:'a4',insetMm:8,topMm:10,rightMm:10,bottomMm:10,leftMm:10,nup:2});
 const size=(n:number)=>(n/1024**2).toFixed(2)+' MiB';
 function download(r:UtilityResult){const url=URL.createObjectURL(new Blob([new Uint8Array(r.bytes)],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download=r.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),30_000)}
-export default function PageUtilities({onClose}:{onClose:()=>void}){
+export default function PageUtilities({onClose,initialFile,onContinue}:{onClose:()=>void;initialFile?:File;onContinue?:(blob:Blob,name:string)=>Promise<boolean>}){
  const [group,setGroup]=useState<typeof groups[number]['id']>('order'),[opts,setOpts]=useState<PageUtilityOptions>(()=>defaults('duplicate'));
  const [files,setFiles]=useState<(File|null)[]>([null,null]),[infos,setInfos]=useState<(UtilityInputInfo|null)[]>([null,null]),[working,setWorking]=useState<'inspect'|'run'|null>(null),[progress,setProgress]=useState(''),[error,setError]=useState(''),[results,setResults]=useState<UtilityResult[]>([]),[preview,setPreview]=useState<UtilityResult|null>(null);
  const worker=useRef<Worker|null>(null),generation=useRef(0),busy=useRef(false),inputs=useRef<(HTMLInputElement|null)[]>([]);
+ const initialHandled=useRef(false);
+ useEffect(()=>{if(initialFile&&!initialHandled.current){initialHandled.current=true;pick(0,initialFile)}},[initialFile]);
  const selected=PAGE_UTILITY_TOOLS.find(t=>t.id===opts.tool)!;
  const slots=opts.tool==='duplex'?2:1;
  useEffect(()=>()=>{generation.current++;worker.current?.terminate()},[]);
  function stop(message='Đã dừng. Không tạo kết quả dở dang.'){
   generation.current++;worker.current?.terminate();worker.current=null;busy.current=false;setWorking(null);setProgress(message);
  }
- function back(){if((working||results.length)&&!window.confirm('Quay lại trang chủ? Những kết quả chưa tải sẽ mất.'))return;stop('');onClose()}
+ function back(){if((working||results.length)&&!window.confirm('Quay lại? Những kết quả chưa tải sẽ mất.'))return;stop('');onClose()}
  function invalidate(){setResults([]);setPreview(null);setProgress('');setError('')}
  function chooseTool(tool:PageUtilityId){if(busy.current)return;setOpts(defaults(tool));invalidate();if(tool!=='duplex'){setFiles(f=>[f[0],null]);setInfos(i=>[i[0],null])}}
  function chooseGroup(id:typeof group){if(busy.current)return;setGroup(id);chooseTool(PAGE_UTILITY_TOOLS.find(t=>t.group===id)!.id)}
@@ -65,7 +67,7 @@ export default function PageUtilities({onClose}:{onClose:()=>void}){
  const textfield=(key:'selection'|'breakpoints',label:string,placeholder:string)=><label className="pu-field">{label}<input type="text" disabled={!!working} maxLength={5000} placeholder={placeholder} value={opts[key]??''} onChange={e=>change(key,e.target.value)}/></label>;
  const checkbox=(key:'reverseBacks'|'includeLast',label:string)=><label className="pu-check"><input type="checkbox" checked={!!opts[key]} disabled={!!working} onChange={e=>change(key,e.target.checked)}/>{label}</label>;
  const n=infos[0]?.pages.length??500;
- return <div className="app home-app pu-shell"><header className="topbar"><button className="brand-button" onClick={back} aria-label="Về trang chủ Hepi PDF"><Brand/></button><span className="header-privacy">Xử lý trực tiếp trên thiết bị</span><button className="btn" onClick={back}><ArrowLeft size={17}/> Trang chủ</button></header>
+ return <div className="app home-app pu-shell"><header className="topbar"><button className="brand-button" onClick={back} aria-label="Về trang chủ Hepi PDF"><Brand/></button><span className="header-privacy">Xử lý trực tiếp trên thiết bị</span><button className="btn" onClick={back}><ArrowLeft size={17}/> {initialFile?'Quay lại bản thảo':'Trang chủ'}</button></header>
   <main className="pu-home"><div className="pu-heading"><h1>Công cụ trang PDF</h1><p>Chọn tác vụ và tạo tệp mới. PDF gốc không đổi.</p></div>
    <div className="pu-groups" aria-label="Nhóm công cụ">{groups.map(g=><button type="button" key={g.id} aria-pressed={g.id===group} disabled={!!working} onClick={()=>chooseGroup(g.id)}>{g.name}</button>)}</div>
    <div className="pu-tools" aria-label="Chọn công cụ">{PAGE_UTILITY_TOOLS.filter(t=>t.group===group).map(tool=>{const Icon=icons[tool.id];return <button key={tool.id} aria-pressed={tool.id===opts.tool} disabled={!!working} onClick={()=>chooseTool(tool.id)}><Icon size={23}/><span>{tool.name}</span></button>})}</div>
@@ -94,6 +96,6 @@ export default function PageUtilities({onClose}:{onClose:()=>void}){
     <div className="pu-actions"><button className="btn primary" disabled={!!working||!plan} onClick={run}>{working==='run'?'Đang tạo…':'Tạo PDF mới'}</button>{working&&<button className="btn" onClick={()=>stop()}>Dừng</button>}</div>
    </section></div>
    {(progress||results.length>0)&&<section className="pu-card"><h2>3. Kiểm tra kết quả</h2><p role="status">{progress}</p><ul className="pu-results">{results.map((r,i)=><li key={i}><FileText size={18}/><div><strong>{r.filename}</strong><small>{r.pageCount} trang · {size(r.bytes.byteLength)}</small></div><button className="btn" onClick={()=>setPreview(r)} aria-label={'Xem '+r.filename}><Eye size={17}/> Xem</button><button className="btn" onClick={()=>download(r)} aria-label={'Tải '+r.filename}><Download size={17}/> Tải</button></li>)}</ul>{results.length>0&&<button className="btn" onClick={()=>{setResults([]);setPreview(null);setProgress('Đã dọn kết quả.')}}>Dọn kết quả</button>}</section>}
-  </main>{preview&&<PdfExportPreview bytes={preview.bytes} pageCount={preview.pageCount} filename={preview.filename} onClose={()=>setPreview(null)} onDownload={()=>{download(preview);setPreview(null)}}/>}
+  </main>{preview&&<PdfExportPreview bytes={preview.bytes} pageCount={preview.pageCount} filename={preview.filename} onClose={()=>setPreview(null)} onDownload={()=>{download(preview);setPreview(null)}} onContinue={onContinue?()=>void onContinue(new Blob([new Uint8Array(preview.bytes)],{type:'application/pdf'}),preview.filename):undefined}/>}
  </div>;
 }
