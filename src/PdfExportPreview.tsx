@@ -3,13 +3,13 @@ import type {PDFDocumentProxy} from 'pdfjs-dist';
 import {ChevronLeft,ChevronRight,Download,X,FileCheck2,AlertTriangle,Minus,Plus,Maximize2} from 'lucide-react';
 import './pdf-export-preview.css';
 
-export type PdfExportPreviewProps={bytes:Uint8Array;filename:string;onDownload:()=>void;onClose:()=>void;pageCount?:number;initialPage?:number};
+export type PdfExportPreviewProps={bytes:Uint8Array;filename:string;onDownload:()=>void;onClose:()=>void;onContinue?:()=>void;pageCount?:number;initialPage?:number};
 const large=(size:number,count:number|null)=>size>120*1024*1024||(count!==null&&count>250);
 function formatSize(n:number){const [unit,div]=n>=1024**2?['MiB',1024**2] as const:n>=1024?['KiB',1024] as const:['B',1] as const;return new Intl.NumberFormat('vi-VN',{maximumFractionDigits:1}).format(n/div)+' '+unit}
 
 /** Render only the actual completed output, not the original document.
  * openPdf copies bytes for the worker so the download retains its buffer. */
-export function PdfExportPreview({bytes,filename,onDownload,onClose,pageCount,initialPage=0}:PdfExportPreviewProps){
+export function PdfExportPreview({bytes,filename,onDownload,onClose,onContinue,pageCount,initialPage=0}:PdfExportPreviewProps){
  const known=typeof pageCount==='number'&&Number.isSafeInteger(pageCount)&&pageCount>0?pageCount:null;
  const [allowed,setAllowed]=useState(false),[total,setTotal]=useState<number|null>(known),[doc,setDoc]=useState<PDFDocumentProxy|null>(null),[index,setIndex]=useState(0),[jump,setJump]=useState('1'),[opening,setOpening]=useState(false),[rendering,setRendering]=useState(false),[openError,setOpenError]=useState(''),[renderError,setRenderError]=useState(''),[retry,setRetry]=useState(0),[fit,setFit]=useState<'page'|'width'>('page'),[zoom,setZoom]=useState(100),[ratio,setRatio]=useState(1/Math.sqrt(2)),[area,setArea]=useState({width:0,height:0});
  const dialogRef=useRef<HTMLDialogElement>(null),canvasRef=useRef<HTMLCanvasElement>(null),closeRef=useRef<HTMLButtonElement>(null),contentRef=useRef<HTMLDivElement>(null);
@@ -61,7 +61,7 @@ export function PdfExportPreview({bytes,filename,onDownload,onClose,pageCount,in
     :doc?<div className="pdf-export-page" aria-busy={rendering}><canvas ref={canvasRef} aria-label={'Bản xem trước trang '+(index+1)} style={{visibility:rendering||renderError?'hidden':'visible',width:canvasWidth?canvasWidth+'px':undefined,maxWidth:canvasWidth?'none':undefined}}/>{rendering&&<div className="pdf-export-page-status" role="status"><span className="pdf-export-spinner" aria-hidden="true"/> Đang hiển thị trang…</div>}{renderError&&<div className="pdf-export-page-status" role="alert">{renderError}</div>}</div>:<div className="pdf-export-summary" role="status">Đang chuẩn bị bản xem trước…</div>}
    </div>
    {doc&&!gate&&total!==null&&<div className="pdf-export-nav" aria-label="Điều hướng bản xem trước"><button type="button" className="pdf-export-icon-btn" aria-label="Trang trước" disabled={index===0} onClick={()=>selectPage(index-1)}><ChevronLeft size={21}/></button><form onSubmit={submitJump}><label htmlFor="pdf-export-page-number">Trang</label><input id="pdf-export-page-number" type="number" inputMode="numeric" min="1" max={total} value={jump} onChange={e=>setJump(e.target.value)} aria-label="Chuyển đến trang"/><span>/ {total}</span><button type="submit" className="pdf-export-btn">Đi</button></form><button type="button" className="pdf-export-icon-btn" aria-label="Trang sau" disabled={index+1>=total} onClick={()=>selectPage(index+1)}><ChevronRight size={21}/></button></div>}
-   <footer className="pdf-export-footer"><button type="button" className="pdf-export-btn" onClick={onClose}>Quay lại</button><button type="button" className="pdf-export-btn pdf-export-download" onClick={onDownload}><Download size={19} aria-hidden="true"/> Tải PDF</button></footer>
+   <footer className="pdf-export-footer"><button type="button" className="pdf-export-btn" onClick={onClose}>Quay lại</button>{onContinue&&<button type="button" className="pdf-export-btn" onClick={onContinue}>Tiếp tục xử lý bản đã che</button>}<button type="button" className="pdf-export-btn pdf-export-download" onClick={onDownload}><Download size={19} aria-hidden="true"/> Tải PDF</button></footer>
   </section>
  </dialog>
 }

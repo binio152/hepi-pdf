@@ -1,0 +1,22 @@
+import type {DeviceBudget,LargeKind} from './pdf-large-plan.ts';
+import {secureStageSize} from './pdf-secure-job-identity.ts';
+const MiB=1024*1024;
+/** Prefer durable jobs before a direct export hits its hard limit. Whole-document
+ * transforms are deliberately excluded: splitting can lose forms/navigation. */
+export type AutoStageRequest={mode:string;format?:string;compression?:string;splitMode?:string;pages:number;bytes:number;device:DeviceBudget;pristineNative?:boolean};
+export function automaticStageKind(r:AutoStageRequest):LargeKind|null{
+ const constrained=r.device.mobile||(r.device.memory??8)<=4;
+ const large=r.pages>(constrained?40:75)||r.bytes>(constrained?32:64)*MiB;
+ if(r.mode==='toimage')return 'pdf-images';
+ if(!large)return null;
+ if(r.mode==='ocr'&&r.format==='txt')return 'ocr-txt';
+ if(r.mode==='textout'&&r.format==='txt')return 'native-txt';
+ if(r.mode==='compress'&&['low','medium','high','scan'].includes(r.compression??''))return 'raster-pdf';
+ if(r.mode==='images'&&r.compression==='scan')return 'raster-pdf';
+ if(r.mode==='split'&&r.splitMode==='chunks'&&r.pristineNative&&r.bytes<=(constrained?40:100)*MiB)return 'native-split';
+ return null;
+}
+export function automaticSecureStage(bytes:number,pages:number,device:DeviceBudget){
+ const size=secureStageSize(bytes,pages,device.memory,device.mobile);
+ return pages>size*2||bytes>(device.mobile||(device.memory??8)<=4?40:80)*MiB;
+}

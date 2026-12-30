@@ -14,13 +14,13 @@ export function assertExpectedLargeJob(expected:JobManifest|null,current:JobMani
  if(!same)throw Error('Tiến trình đã thay đổi ở tab khác. Hãy kiểm tra lại công việc đang hiển thị trước khi tiếp tục.');
 }
 
-export function savedLargeJobPresentation(job:JobManifest|null,sourceHash:string|null,initialKind?:LargeKind,draft?:{count:number;range:string;format:'jpeg'|'png'},savedFormat?:'jpeg'|'png'){
+export function savedLargeJobPresentation(job:JobManifest|null,sourceHash:string|null,initialKind?:LargeKind,draft?:{count:number;range:string;format:'jpeg'|'png';kind?:LargeKind;options?:{language?:string;enhance?:string;quality?:string}},savedFormat?:'jpeg'|'png',savedOptions?:{language?:string;enhance?:string;quality?:string}){
  if(!job)return {matched:false,mismatched:false,requestedConflict:false,oldResult:false};
  const matched=sourceHash!==null&&sourceHash===job.source;
- const mismatched=sourceHash!==null&&!matched||!!draft&&job.kind!=='pdf-images';
+ const mismatched=sourceHash!==null&&!matched||!!draft&&job.kind!==(draft.kind??'pdf-images');
  let requestedConflict=!!initialKind&&job.kind!==initialKind;
- if(draft&&job.kind==='pdf-images'){
-  try{requestedConflict ||= savedFormat!==draft.format||!sameLargePages(job.units,largePages(draft.range,draft.count,1500))}
+ if(draft&&job.kind===(draft.kind??'pdf-images')){
+  try{requestedConflict ||= (job.kind==='pdf-images'&&savedFormat!==draft.format)||!sameLargePages(job.units,largePages(draft.range,draft.count,1500))||Object.entries(draft.options??{}).some(([key,value])=>savedOptions?.[key as keyof typeof savedOptions]!==value)}
   catch{requestedConflict=true}
  }
  // Never present an unverified or differently configured saved output as

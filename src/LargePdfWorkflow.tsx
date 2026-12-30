@@ -32,7 +32,7 @@ async function restoreSettings(m:JobManifest):Promise<LargeSettings>{
  for(const [maxPixels,maxPartBytes] of [[4_500_000,24*1024*1024],[7_000_000,48*1024*1024]]){
   const base={...defaultSettings,kind:m.kind,maxPixels,maxPartBytes};
   const candidates:LargeSettings[]=m.kind==='ocr-txt'?(['eng','vie','eng+vie'] as const).flatMap(language=>enhances.map(enhance=>({...base,language,enhance}))):
-  m.kind==='raster-pdf'?(['low','medium','high'] as const).flatMap(quality=>enhances.map(enhance=>({...base,quality,enhance}))):
+  m.kind==='raster-pdf'?(['low','medium','high','scan'] as const).flatMap(quality=>enhances.map(enhance=>({...base,quality,enhance}))):
   m.kind==='pdf-images'?(['jpeg','png'] as const).map(format=>({...base,format})):[base];
   for(const candidate of candidates)if(await fingerprintValue(parameters(candidate))===m.params)return candidate
  }
@@ -61,10 +61,10 @@ type LargeActivity={phase:'process'|'retry'|'export';current:number;total:number
 function etaLabel(ms:number|undefined){if(ms===undefined)return '';const seconds=Math.max(1,Math.ceil(ms/1000));return seconds>=60?Math.ceil(seconds/60)+' phút':seconds+' giây'}
 /** A captured, unmasked editor draft stays in RAM in its parent. The job only
  * stores derived output and opaque identity; raw source cannot substitute it. */
-export type LargeDraftInput={name:string;size:number;count:number;range:string;format:LargeSettings['format'];fingerprint:(signal:AbortSignal)=>Promise<string>;process:(indices:number[],settings:LargeSettings,signal?:AbortSignal,progress?:(done:number,total:number)=>void)=>Promise<Blob>};
+export type LargeDraftInput={name:string;size:number;count:number;range:string;format:LargeSettings['format'];kind?:LargeKind;options?:Partial<Pick<LargeSettings,'language'|'enhance'|'quality'>>;fingerprint:(signal:AbortSignal)=>Promise<string>;process:(indices:number[],settings:LargeSettings,signal?:AbortSignal,progress?:(done:number,total:number)=>void)=>Promise<Blob>};
 export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraft=false}:{onClose:()=>void;initialKind?:LargeKind;draft?:LargeDraftInput;returnToDraft?:boolean}){
  const [store,setStore]=useState<LocalJobStore|null>(null),[job,setJob]=useState<JobManifest|null>(null),[file,setFile]=useState<File|null>(null),[count,setCount]=useState(draft?.count??0);
- const requestedSettings=()=>({...defaultSettings,kind:initialKind??defaultSettings.kind,format:draft?.format??defaultSettings.format});
+ const requestedSettings=()=>({...defaultSettings,kind:draft?.kind??initialKind??defaultSettings.kind,format:draft?.format??defaultSettings.format,...draft?.options});
  const [settings,setSettings]=useState<LargeSettings>(requestedSettings),[range,setRange]=useState(draft?.range??''),[consent,setConsent]=useState(false);
  const [busy,setBusy]=useState(false),[err,setErr]=useState(''),[status,setStatus]=useState(''),[downloads,setDownloads]=useState<Set<number>>(new Set());
  const active=useRef(false),abort=useRef<AbortController|null>(null),input=useRef<HTMLInputElement>(null),live=useRef(true);
@@ -87,7 +87,7 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
    if(!live.current||controller.signal.aborted)return;
    if(m){
     setStatus(m.parts.length===m.units.length?'Tìm thấy kết quả đã lưu. Có thể tải xuống riêng.':'Tìm thấy tiến trình trên thiết bị. Tiếp tục với đúng nguồn và cài đặt đã lưu.');
-    if(draft&&m.kind==='pdf-images'){
+    if(draft&&m.kind===(draft.kind??'pdf-images')){
      // A completed result can otherwise look like a fresh export from a
      // changed editor draft. Verify before labelling the result as current.
      try{const hash=await draft.fingerprint(controller.signal);if(live.current&&!controller.signal.aborted)setSourceHash(hash)}
@@ -135,7 +135,7 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
    setStatus('Đang đối chiếu mã băm của PDF (đọc theo khối)…');
    const source=draft?await draft.fingerprint(signal):await fingerprintSource(file!,signal),params=await fingerprintValue(parameters(chosen));
    if(live.current)setSourceHash(source);
-   if(draft&&chosen.kind!=='pdf-images')throw Error('Tiến trình đã lưu thuộc tác vụ khác. Hãy tải kết quả rồi xóa tiến trình, hoặc quay lại bản thảo.');
+   if(draft&&chosen.kind!==(draft.kind??'pdf-images'))throw Error('Tiến trình đã lưu thuộc tác vụ khác. Hãy tải kết quả rồi xóa tiến trình, hoặc quay lại bản thảo.');
    if(existing&&source!==existing.source)throw Error('Tiến trình đã lưu không khớp bản thảo hay tệp này. Không dùng tệp gốc thay thế bản thảo đã chỉnh sửa.');
    const units=existing?.units??makeLargeUnits(indices,profile.batchSize);
    const identity={kind:chosen.kind,source,params,units};
@@ -206,7 +206,7 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
  let profile:ReturnType<typeof largeProfile>|null=null,selected=0,profileError='';
  if((file||draft)&&count)try{profile=largeProfile(draft?.size??file!.size,count,settings.kind,localLargeDevice());selected=largePages(range,count,profile.maxPages).length}catch(e){profileError=message(e)}
  const ready=!!job&&job.parts.length===job.units.length;
- const presentation=savedLargeJobPresentation(job,sourceHash,initialKind,draft,settings.format);
+ const presentation=savedLargeJobPresentation(job,sourceHash,initialKind,draft,settings.format,settings);
  const storedBytes=job?.parts.reduce((n,p)=>n+p.size,0)??0;
  const resultLabel=job?.kind==='raster-pdf'?(canMergeLargeRaster(job,localLargeDevice())?'Tải PDF tổng':'Tải ZIP gồm các phần PDF'):job?.kind==='pdf-images'?'Tải ZIP toàn bộ ảnh':job?.kind==='native-split'?'Tải ZIP gồm các phần PDF':'Tải TXT tổng';
  return <div className="app home-app"><header className="topbar"><button className="brand-button" onClick={onClose} disabled={busy} aria-label="Về trang chủ Hepi PDF"><Brand/></button><span className="header-privacy">Xử lý trên thiết bị</span><button className="btn" disabled={busy} onClick={onClose}><ArrowLeft size={17}/> {draft||returnToDraft?'Quay lại bản thảo':'Trang chủ'}</button></header>
@@ -224,10 +224,10 @@ export default function LargePdfWorkflow({onClose,initialKind,draft,returnToDraf
  </section>
  <section className="batch-card"><h2>2. Chọn tác vụ</h2>
  <fieldset className="batch-options" disabled={busy||loading||!!job||readFailed}>
-  <div className="large-task-pick" role="group" aria-label="Tác vụ">{(Object.keys(kinds) as LargeKind[]).map(kind=><button type="button" key={kind} className="btn" aria-pressed={settings.kind===kind} disabled={!!draft&&kind!=='pdf-images'} onClick={()=>setOption('kind',kind)}>{kinds[kind]}</button>)}</div>
+  <div className="large-task-pick" role="group" aria-label="Tác vụ">{(Object.keys(kinds) as LargeKind[]).map(kind=><button type="button" key={kind} className="btn" aria-pressed={settings.kind===kind} disabled={!!draft&&kind!==(draft.kind??'pdf-images')} onClick={()=>setOption('kind',kind)}>{kinds[kind]}</button>)}</div>
   {settings.kind==='ocr-txt'&&<label>Ngôn ngữ<select value={settings.language} onChange={e=>setOption('language',e.target.value as LargeSettings['language'])}><option value="eng+vie">Việt + Anh</option><option value="vie">Tiếng Việt</option><option value="eng">Tiếng Anh</option></select></label>}
   {(settings.kind==='raster-pdf'||settings.kind==='ocr-txt')&&<label>Ảnh scan<select value={settings.enhance} onChange={e=>setOption('enhance',e.target.value as LargeSettings['enhance'])}><option value="none">Giữ ảnh gốc</option><option value="contrast">Tăng tương phản</option><option value="grayscale">Thang xám</option><option value="binary">Đen trắng</option></select></label>}
-  {settings.kind==='raster-pdf'&&<label>Mức nén<select value={settings.quality} onChange={e=>setOption('quality',e.target.value as LargeSettings['quality'])}><option value="low">Nhẹ</option><option value="medium">Vừa</option><option value="high">Mạnh</option></select></label>}
+  {settings.kind==='raster-pdf'&&<label>Mức nén<select value={settings.quality} onChange={e=>setOption('quality',e.target.value as LargeSettings['quality'])}><option value="low">Nhẹ</option><option value="medium">Vừa</option><option value="high">Mạnh</option><option value="scan">Ưu tiên nét scan</option></select></label>}
   {settings.kind==='pdf-images'&&<label>Định dạng<select value={settings.format} onChange={e=>setOption('format',e.target.value as LargeSettings['format'])}><option value="jpeg">JPG (nhẹ hơn)</option><option value="png">PNG</option></select></label>}
   <label>Khoảng trang <input value={range} onChange={e=>setRange(e.target.value)} placeholder="Để trống = toàn bộ"/></label>
  </fieldset>

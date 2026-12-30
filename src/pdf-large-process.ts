@@ -8,7 +8,7 @@ export type LargeSettings={
  kind:LargeKind;
  language:'eng'|'vie'|'eng+vie';
  enhance:ScanEnhanceMode;
- quality:'low'|'medium'|'high';
+ quality:'low'|'medium'|'high'|'scan';
  format:'jpeg'|'png';
  maxPixels:number;
  maxPartBytes:number;
@@ -46,7 +46,7 @@ export async function processLargePart(doc:PDFDocumentProxy,indices:number[],s:L
  }else if(s.kind==='native-txt'){
   out=new Blob([await render.extractPdfText(doc,{pages:indices,signal,onProgress:progress})],{type:'text/plain;charset=utf-8'});
  }else if(s.kind==='raster-pdf'){
-  const q=s.quality==='high'?{scale:1,quality:.55}:s.quality==='low'?{scale:1.6,quality:.82}:{scale:1.25,quality:.72};
+  const q=s.quality==='scan'?{scale:2.25,quality:.95}:s.quality==='high'?{scale:1,quality:.55}:s.quality==='low'?{scale:1.6,quality:.82}:{scale:1.25,quality:.72};
   try{const bytes=await render.rasterPdfPages(doc,indices,{...q,enhance:s.enhance,maxPixels:s.maxPixels,maxBytes:s.maxPartBytes,signal,onProgress:progress});
    out=new Blob([new Uint8Array(bytes)],{type:'application/pdf'})
   }catch(e){if(e instanceof Error&&(/^Đoạn ảnh vượt giới hạn bộ nhớ\.|^Bản xuất dạng ảnh vượt giới hạn đoạn\./).test(e.message))throw new LargePartBudgetError(e.message);throw e}

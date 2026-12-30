@@ -158,3 +158,10 @@ Một lần quét OCR cho tối đa 100 trang (TXT, dò thông tin nhạy cảm 
 ## Bản GitHub V0.10.5
 
 Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. Một số bài kiểm thử trình duyệt có dữ liệu mẫu liên hệ được giữ riêng; kiểm thử raster Node dùng chuỗi giả TEST-ALPHA thay cho số điện thoại mẫu. Chạy `npm test` để kiểm tra bộ unit test và `npm run build` để tạo bản triển khai.
+
+## V0.10.6 — tự động chọn xử lý theo đoạn
+
+- Xuất ảnh luôn theo đoạn. OCR TXT, trích TXT, nén/làm rõ PDF dạng ảnh, và tách PDF gốc chưa chỉnh sửa chọn quy trình bền vững tự động khi lớn (ngưỡng 40 trang/32 MiB trên thiết bị hạn chế; 75 trang/64 MiB trên PC; giới hạn tách gốc vẫn giữ). Lưu kết quả tạm cần đồng ý. Các đoạn quá nặng tự chia nhỏ.
+- Khi xuất tài liệu lớn đã che, tự lập kế hoạch theo ngân sách thiết bị; xác nhận lưu cục bộ và rà từng đoạn trước khi xử lý. Sau khi hoàn tất bản PDF an toàn, nút tiếp tục mở đúng bản ảnh đã che làm tài liệu mới, không dùng dữ liệu nguồn cũ. Bản gốc trên máy không thay đổi. Nếu quá ngân sách ghép, tải đoạn riêng.
+- Không tự chia thao tác cần toàn bộ cấu trúc PDF như tối ưu cấu trúc, biểu mẫu, gộp, OCR PDF tìm kiếm được hoặc DOCX. Các giới hạn an toàn riêng vẫn áp dụng.
+- Desktop: kéo hai ranh giới sidebar hoặc dùng phím mũi tên. Thanh phải mặc định rộng 140% nếu đủ không gian. Công cụ phụ chuyển vào thanh bên phải; mobile giữ ngăn Trang/Công cụ/Xuất.
