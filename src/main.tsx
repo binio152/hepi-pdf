@@ -8,6 +8,7 @@ import type {Overlay,PageSource} from './pdf-engine'
 import {SENSITIVE_FIELDS,parseSensitiveTerms,type SensitiveField} from './pdf-sensitive-patterns'
 import {stageRanges,chunkCurrent,packetSize,reviewedFinalCurrent,STAGE_MAX_BYTES,type StageRange,type ReviewedChunk,type ReviewedChunkRef} from './pdf-redact-stages'
 import {localSecureStageSize,localSecureMergeBudget,localSecureStageBudget,secureOrderIdentity,securePlanIdentity,secureResumeAction} from './pdf-secure-job-identity'
+import {preflightAutomaticSecure,runAutomaticSecure,sameReviewContext} from './pdf-secure-auto'
 import {openSecureStageStore,type SecureManifest,type SecureStageStore} from './pdf-secure-job-store'
 import {cropSignature,composeDraftCrop,rotateDraftCrop,uncroppedSize,croppedSize,type DraftCrop} from './pdf-workspace-math'
 type DocumentHandle=Awaited<ReturnType<typeof import('./pdf-render').openPdf>>
@@ -25,6 +26,7 @@ import {searchNavigation,sameSearchCoverage} from './pdf-search-navigation'
 import type {LargeDraftInput} from './LargePdfWorkflow'
 import {localLargeDevice,type LargeKind} from './pdf-large-plan'
 import {automaticStageKind,automaticSecureStage} from './pdf-auto-stage'
+import ExportProgress from './ExportProgress'
 import './style.css'
 const PageUtilities=React.lazy(()=>import("./PageUtilities"))
 const DocumentUtilities=React.lazy(()=>import("./DocumentUtilities"))
@@ -148,11 +150,13 @@ function ContextTabs<T extends string>({id,label,tabs,value,onChange,disabled=fa
  return <div className="context-tabs" role="tablist" aria-label={label}>{tabs.map((t,i)=><button key={t.id} id={id+'-tab-'+t.id} type="button" role="tab" aria-selected={value===t.id} aria-controls={id+'-panel'} tabIndex={value===t.id?0:-1} disabled={disabled} onClick={()=>onChange(t.id)} onKeyDown={e=>{const next=e.key==='ArrowRight'?(i+1)%tabs.length:e.key==='ArrowLeft'?(i+tabs.length-1)%tabs.length:e.key==='Home'?0:e.key==='End'?tabs.length-1:-1;if(next<0)return;e.preventDefault();onChange(tabs[next].id);document.getElementById(id+'-tab-'+tabs[next].id)?.focus()}}>{t.name}{typeof t.badge==='number'&&t.badge>0&&<span className="tab-badge" title={String(t.badge)}>{t.badge>99?'99+':t.badge}</span>}</button>)}</div>
 }
 function App(){
+ const [directExportVisible,setDirectExportVisible]=useState(false);
  const [derivedDraft,setDerivedDraft]=useState(false),[utilitySource,setUtilitySource]=useState<File|null>(null);
  const [batchOpen,setBatchOpen]=useState(false),[largeEntry,setLargeEntry]=useState<{kind?:LargeKind;draft?:LargeDraftInput;returnToDraft?:boolean}|null>(null);
  const [homeGroup,setHomeGroup]=useState<ToolGroup>("edit"),[quickChoice,setQuickChoice]=useState(false),[utility,setUtility]=useState<"pages"|"documents"|null>(null);
  const [preview,setPreview]=useState<PdfPreviewDraft|null>(null),previewCache=useRef(new PreviewDraftCache()),activePreviewKey=useRef<PreviewKey|null>(null),running=useRef(false)
- const secureRunning=useRef(false);
+ const secureRunning=useRef(false),secureReviewedPages=useRef<readonly unknown[]|null>(null);
+ const [secureExportView,setSecureExportView]=useState(false);
  const [stageSize,setStageSize]=useState(()=>localSecureStageSize(0,1)),[stagePersist,setStagePersist]=useState(false),[secureJob,setSecureJob]=useState<SecureJob|null>(null),[stageFinal,setStageFinal]=useState<PdfPreviewDraft|null>(null),stageFinalPages=useRef<Page[]|null>(null),secureContinueIntent=useRef(false);
  const toolSidebar=useRef<HTMLElement>(null);
  const [workspaceMode,setWorkspaceMode]=useState(false);const [editTab,setEditTab]=useState<EditTab>('text'),[privacyTab,setPrivacyTab]=useState<PrivacyTab>('manual'),[organizeTab,setOrganizeTab]=useState<OrganizeTab>('rotate'),[workflowTab,setWorkflowTab]=useState<WorkflowTab>('setup');
@@ -205,6 +209,8 @@ function App(){
  const chunkTotal=Math.max(1,Math.ceil(pages.length/chunkSize)),safeChunk=Math.min(chunkIndex,chunkTotal-1),chunkStart=safeChunk*chunkSize,chunkEnd=Math.min(chunkStart+chunkSize,pages.length);
  useEffect(()=>{if((!secureJob?.chunks.length||secureJob.persisted)&&!stageFinal)return;const prevent=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent)},[secureJob?.chunks.length,!!secureJob?.persisted,stageFinal])
  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light'},[dark])
+ const directExportActive=!!busy&&/^(Đang xuất|Đang tạo PDF đã che|Đang tạo bản che|Đang thực hiện quy trình|Quy trình:|Đang chuẩn bị OCR|OCR PDF:|OCR TXT:|Nén ảnh:|Làm rõ scan:|Đang ghép)/.test(busy);
+ useEffect(()=>{if(!directExportActive){setDirectExportVisible(false);return}const timer=setTimeout(()=>setDirectExportVisible(true),180);return()=>clearTimeout(timer)},[directExportActive]);
  useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),4500);return()=>clearTimeout(t)},[notice])
  useEffect(()=>{
   const element=stage.current;if(!element)return;
@@ -224,7 +230,7 @@ function App(){
  function save(data:Blob|Uint8Array|string,filename:string,mime='application/pdf',pageCount?:number){if(mime==='application/pdf'&&data instanceof Uint8Array){const fullDocument=pageCount===undefined;const result:PdfPreviewDraft={bytes:data,filename,pageCount:pageCount??pages.length,initialPage:fullDocument?currentIndex:0,fullDocument};if(activePreviewKey.current)previewCache.current.put(activePreviewKey.current,result);setPreview(result);return}downloadFile(data,filename,mime)}
  function downloadPreview(){if(!preview)return;if(preview===stageFinal&&!secureFinalCurrent){setPreview(null);setErr('Bản PDF đã che không còn khớp bản thảo. Hãy tạo lại.');return}downloadFile(preview.bytes,preview.filename);if(preview===stageFinal){if(!secureJob?.persisted)setSecureJob(null);setNotice(secureJob?.persisted?'Đã yêu cầu tải PDF ghép. Kiểm tra tệp tải xuống rồi dọn tiến trình đã lưu.':'Đã yêu cầu tải PDF ghép. Các đoạn tạm đã dọn; có thể tải lại bản ghép trong phiên.')}else setNotice('Đã yêu cầu tải PDF.');setPreview(null)}
  function clearStageFinal(){const old=stageFinal;stageFinalPages.current=null;setStageFinal(null);if(old)setPreview(value=>value===old?null:value)}
-  function resetCommon(){ocrTextCache.current=null;setOcrResume(null);setSecureJob(null);clearStageFinal();secureContinueIntent.current=false;setText('');setPendingImage(null);setEditAnnotationText('');setSelectedAnnotation('');setDraft(null);draw.current=null;moving.current=null;draggedPage.current=null;setDropTarget('');setStamp('CONFIDENTIAL');setStageSize(localSecureStageSize(0,1));setStagePersist(false);previewCache.current.clear();setScanFinish('none');setOcrEnhance('none');setSelectMode(false);setSelectedIds(new Set());setBulkScope('range');setBulkRange('');setBlankRange('');setBlankWarnings([]);setWorkflow(workflowDefault);setWorkflowTab('setup');setOrganizeTab('rotate');setWorkflowText('NỘI BỘ');setWorkflowScope('all');setWorkflowRange('');setOcrOutput('txt');setCropScope('current');setCropRange('');setCropMargins({left:0,top:0,right:0,bottom:0});setRotateScope('current');setRotateRange('');setSearchQuery('');setSearchRange('');setSearchHits([]);setSearchSelected('');setSearchWarnings([]);setSearchDone(false);setSearchScan(null);setSensitiveFields(['phone','email','tax']);setCustomSensitive('');setScanImages(false);setRescanSensitive(false);setPhoneRangeRevision(n=>n+1)}
+  function resetCommon(){ocrTextCache.current=null;setOcrResume(null);setSecureJob(null);clearStageFinal();secureContinueIntent.current=false;secureReviewedPages.current=null;setSecureExportView(false);setText('');setPendingImage(null);setEditAnnotationText('');setSelectedAnnotation('');setDraft(null);draw.current=null;moving.current=null;draggedPage.current=null;setDropTarget('');setStamp('CONFIDENTIAL');setStageSize(localSecureStageSize(0,1));setStagePersist(false);previewCache.current.clear();setScanFinish('none');setOcrEnhance('none');setSelectMode(false);setSelectedIds(new Set());setBulkScope('range');setBulkRange('');setBlankRange('');setBlankWarnings([]);setWorkflow(workflowDefault);setWorkflowTab('setup');setOrganizeTab('rotate');setWorkflowText('NỘI BỘ');setWorkflowScope('all');setWorkflowRange('');setOcrOutput('txt');setCropScope('current');setCropRange('');setCropMargins({left:0,top:0,right:0,bottom:0});setRotateScope('current');setRotateRange('');setSearchQuery('');setSearchRange('');setSearchHits([]);setSearchSelected('');setSearchWarnings([]);setSearchDone(false);setSearchScan(null);setSensitiveFields(['phone','email','tax']);setCustomSensitive('');setScanImages(false);setRescanSensitive(false);setPhoneRangeRevision(n=>n+1)}
  function disposeDocument(){setDerivedDraft(false);setUtilitySource(null);setWorkspaceMode(false);setPreview(null);resetCommon();for(const s of sources.current)void s.doc.destroy();sources.current.clear();setSnap({pages:[],selected:''});setUndo([]);setRedo([]);setDraft(null);setPanel(null);setTool('pointer');setRange('');setImageRange('');setPhoneRange('');setPhoneHits([]);setPhoneWarnings([]);setPhoneScanned(false);setPhoneScannedPages({});setErr('')}
  function goHome(){if((mode==='crop'&&Object.values(cropMargins).some(Boolean)||derivedDraft||undo.length||pages.some(p=>p.overlays.length)||secureJob?.chunks.length||stageFinal)&&!window.confirm(secureJob?.persisted?'Đóng tài liệu? Chỉ các đoạn đã rà và lưu trên thiết bị được giữ. Bản thảo và vùng che sẽ mất; cần khôi phục đúng kế hoạch để tiếp tục.':'Đóng tài liệu? Các thay đổi chưa tải xuống sẽ không được lưu.'))return;disposeDocument()}
  async function loadBytes(bytes:Uint8Array,filename:string):Promise<Page[]>{const [{inspectPdf},{openPdf}]=await Promise.all([getEngine(),getRender()]);const infos=await inspectPdf(bytes);const doc=await openPdf(bytes);const source:Source={id:uid(),bytes,doc,name:filename};sources.current.add(source);return infos.map((p,i)=>({id:uid(),source,index:i,rotation:0,width:p.width,height:p.height,overlays:[]}))}
@@ -470,19 +476,24 @@ function App(){
   setSnap(s=>({...s,selected:pages[r.start].id}));setMode('phone');setTool('pointer');setPanel('tools');setPrivacyTab('stage');
   const end=r.end;setPhoneRange(r.start+1===end?String(end):(r.start+1)+'-'+end);setPhoneRangeRevision(n=>n+1);setRescanSensitive(false)
  }
+ const secureReviewContext=()=>[pages,phoneHits,phoneScannedPages,sensitiveFields,customSensitive,scanImages] as const;
+ function confirmWholeSecure(restore=false){
+  const unresolved=activePhoneHits.filter(h=>!isApplied(h)).length;
+  return window.confirm((restore?'Khôi phục đúng tài liệu, thứ tự và vùng che cũ. ':'')+'Xác nhận đã rà toàn bộ '+pages.length+' trang, các vùng che hiện tại là đầy đủ. Đã dò '+scannedPageCount+'/'+pages.length+' trang; '+unresolved+' vùng gợi ý chưa che. Ứng dụng sẽ tự xử lý từng đoạn thành PDF ảnh; chữ chọn được, liên kết, biểu mẫu và chữ ký số không còn. '+(secureJob&&!secureJob.persisted?'Các đoạn cũ chỉ lưu trong phiên; ': 'Các đoạn đã rà được lưu cục bộ trên thiết bị; không lưu PDF gốc hoặc vùng che. ')+'Đoạn cũ khác kế hoạch sẽ dừng để bạn xác nhận riêng. Có thể dừng bất cứ lúc nào; bản ghép chỉ tạo khi đủ bộ nhớ. Tệp gốc không đổi. Tiếp tục?')
+ }
  async function startSecureJob(restore=false,automatic=false){
-  if(busy||secureJob||!pages.length)return;
+  if(busy||running.current||secureJob||!pages.length||automatic&&!coverCount)return;
   const actualStageSize=automatic?suggestedStageSize:stageSize;
-  const initialRanges=stageRanges(pages.length,actualStageSize);
-  const persist=automatic||stagePersist;
-  if(!window.confirm(restore?'Mở đúng tài liệu gốc và thứ tự trang đã dùng. Bạn cần rà lại vùng che: chỉ đoạn có kế hoạch khớp chính xác mới được dùng lại; đoạn khác sẽ được xử lý mới. Tiếp tục?':'Bắt đầu '+initialRanges.length+' đoạn, tối đa '+actualStageSize+' trang/đoạn? Kiểm tra từng đoạn trước khi xử lý. '+(persist?'Các PDF ảnh đã rà sẽ được lưu cục bộ trên thiết bị, kể cả khi tải lại trang. Không lưu PDF gốc hoặc vùng che; cần chọn lại tài liệu và khôi phục đúng kế hoạch. Có thể xóa tiến trình. ':'Đóng/tải lại trang sẽ mất tiến độ. ')+'Bản ghép chỉ tạo khi trong ngân sách bộ nhớ. Tệp gốc không đổi.'))return;
+  const initialRanges=stageRanges(pages.length,actualStageSize),persist=automatic||restore||stagePersist;
+  if(automatic?!confirmWholeSecure(restore):!window.confirm(restore?'Mở đúng tài liệu gốc và thứ tự trang đã dùng. Bạn cần rà lại vùng che: chỉ đoạn có kế hoạch khớp chính xác mới được dùng lại; đoạn khác cần xác nhận riêng. Tiếp tục?':'Bắt đầu '+initialRanges.length+' đoạn, tối đa '+actualStageSize+' trang/đoạn? Rà từng đoạn trước khi xử lý. '+(persist?'Các PDF ảnh đã rà sẽ được lưu cục bộ; không lưu PDF gốc hoặc vùng che. ':'Đóng/tải lại trang sẽ mất tiến độ. ')+'Tệp gốc không đổi.'))return;
+  if(automatic){secureReviewedPages.current=secureReviewContext();setSecureExportView(true)}
   await runSecure('Đang kiểm tra tài liệu…',async()=>{
    const controller=new AbortController();ocrAbort.current=controller;
    const [{loadPdfDocument},{assertPdfModifiable}]=await Promise.all([getEngine(),import('./pdf-common')]);
    const uniqueSources=[...new Set(pages.flatMap(p=>p.source?[p.source]:[]))];
    for(const source of uniqueSources){if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError');assertPdfModifiable(await loadPdfDocument(source.bytes))}
    let persisted:SecureJob['persisted'],ranges=initialRanges;
-   if(restore||persist){
+   if(persist){
     const store=await openSecureStageStore(),hashes=new Map<Uint8Array,string>();
     const order=await secureOrderIdentity(pages,hashes,controller.signal);
     let manifest:SecureManifest;
@@ -493,17 +504,15 @@ function App(){
     }else manifest=await store.create(order,pages.length,actualStageSize);
     persisted={store,manifest,hashes};
    }
+   const job:SecureJob={ranges,pageIds:pages.map(p=>p.id),chunks:[],persisted};
+   if(!restore){setStageSize(actualStageSize);setStagePersist(persist)}clearStageFinal();setSecureJob(job);focusReviewedStage(ranges[0]);
    if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
-   if(!restore){setStageSize(actualStageSize);setStagePersist(persist)}clearStageFinal();setSecureJob({ranges,pageIds:pages.map(p=>p.id),chunks:[],persisted});focusReviewedStage(ranges[0]);setNotice('Đã lập kế hoạch '+ranges.length+' đoạn. Rà đoạn đầu rồi xác nhận.')
+   if(automatic)await runWholeSecure(job,controller);
+   else setNotice('Đã lập kế hoạch '+ranges.length+' đoạn. Rà đoạn đầu rồi xác nhận.');
   })
  }
- async function processReviewedStage(){
-  if(!secureJob||!stageOrderValid||!pendingStage||busy)return;
-  const job=secureJob,r=pendingStage,selected=pages.slice(r.start,r.end);
-  const ids=new Set(selected.map(p=>p.id)),unresolved=activePhoneHits.filter(h=>ids.has(h.pageId)&&!isApplied(h)).length,checked=selected.filter(scannedForCurrent).length;
-  if(!window.confirm('Xác nhận đã xem và che đúng vùng cần thiết trên trang '+rangeLabel(r)+'. '+(checked<selected.length?'Mới dò '+checked+'/'+selected.length+' trang theo lựa chọn hiện tại. ':'')+(unresolved?'Còn '+unresolved+' vùng gợi ý chưa che. ':'')+'Xử lý hoặc khôi phục đoạn PDF ảnh đã rà này?'))return;
-  await runSecure('Đang tạo đoạn đã che…',async()=>{
-   const controller=new AbortController();ocrAbort.current=controller;
+ async function processSecureRange(job:SecureJob,r:StageRange,controller:AbortController,automatic=false):Promise<SecureJob|null>{
+  const selected=pages.slice(r.start,r.end);
    const masks=selected.flatMap((p,i)=>p.overlays.filter(a=>a.kind==='cover').map(a=>({page:i,x:a.x,y:a.y,width:a.width,height:a.height,color:(a.color==='#000000'?'#000000':'#ffffff') as '#000000'|'#ffffff'})));
    let chunk:SecureChunk,persisted=job.persisted;
    const plan=persisted?await securePlanIdentity(selected,r,persisted.hashes,controller.signal):undefined;
@@ -511,7 +520,13 @@ function App(){
    const action=plan?secureResumeAction(previous,plan,masks.length>0):'create';
    const saved=action==='reuse'?previous:undefined;
    if(action==='block')throw Error('Đoạn đã lưu có vùng che nhưng đoạn hiện tại không còn vùng che. Khôi phục vùng che, hoặc xóa toàn bộ kế hoạch và rà lại tài liệu từ đầu.');
-   if(action==='confirm-replace'&&!window.confirm('Kế hoạch che của đoạn này khác bản đã lưu. Kiểm tra lại tất cả vùng che; chỉ thay đoạn cũ bằng đoạn mới sau khi xử lý thành công. Xác nhận tạo lại đoạn với kế hoạch hiện tại?'))return;
+   if(action==='confirm-replace'&&(automatic||!window.confirm('Kế hoạch che của đoạn này khác bản đã lưu. Kiểm tra lại tất cả vùng che; chỉ thay đoạn cũ bằng đoạn mới sau khi xử lý thành công. Xác nhận tạo lại đoạn với kế hoạch hiện tại?'))){if(automatic)throw Error('Đoạn đã lưu không khớp kế hoạch. Rà và xác nhận riêng đoạn này.');return null;}
+   const memory=job.chunks.find(c=>c.range.start===r.start);
+   if(memory&&!previous&&!chunkCurrent(memory,pages)){
+    if(memory.pages.some(p=>p.overlays.some(a=>a.kind==='cover'))&&!masks.length)throw Error('Đoạn trước có vùng che nhưng vùng che hiện tại đã mất. Khôi phục vùng che hoặc dọn tiến trình và rà lại.');
+    if(automatic)throw Error('Đoạn đã rà đã thay đổi. Rà và xác nhận riêng đoạn này.');
+    if(!window.confirm('Đoạn đã rà trước đây đã đổi. Xác nhận riêng tạo lại đoạn?'))return null;
+   }
    let reused=false;
    if(saved&&persisted&&plan){
     if(saved.bytes>localSecureStageBudget())throw Error('Đoạn đã lưu quá lớn cho thiết bị này. Hãy mở trên thiết bị mạnh hơn, hoặc xóa tiến trình và chia đoạn nhỏ hơn.');
@@ -522,7 +537,7 @@ function App(){
     chunk={range:r,pages:selected,size:saved.bytes,readBlob:()=>store.getPart(manifest,saved,plan)};reused=true;
    }else{
     const {renderReviewedStagePages,exportReviewedStagePdf}=await import('./pdf-redact');
-    const options={signal:controller.signal,maxPixels:localScanProfile().maxPixels,maxBytes:localSecureStageBudget(),onProgress:(done:number,total:number)=>setBusy('Đoạn '+(job.ranges.indexOf(r)+1)+'/'+job.ranges.length+': '+done+'/'+total+' trang…')};
+    const options={signal:controller.signal,maxPixels:localScanProfile().maxPixels,maxBytes:localSecureStageBudget(),onProgress:(done:number,total:number)=>setBusy('Xử lý trang '+(r.start+done)+'/'+pages.length+' · đoạn '+(job.ranges.indexOf(r)+1)+'/'+job.ranges.length+' ('+done+'/'+total+')…')};
     let bytes:Uint8Array;
     if(selected.every(p=>!p.crop&&p.overlays.every(a=>a.kind==='cover'))){
      bytes=await renderReviewedStagePages(selected.map(p=>p.source?{doc:p.source.doc,index:p.index,rotation:p.rotation}:{blank:{width:p.width,height:p.height}}),masks,options);
@@ -534,14 +549,47 @@ function App(){
      persisted={...persisted,manifest};chunk={range:r,pages:selected,size:part.bytes,readBlob:()=>store.getPart(manifest,part,plan)};
     }else chunk={range:r,pages:selected,blob};
    }
+
    const chunks=[...job.chunks.filter(c=>c.range.start!==r.start&&chunkCurrent(c,pages)),chunk].sort((a,b)=>a.range.start-b.range.start);
-   if(!persisted&&packetSize(chunks)>STAGE_MAX_BYTES)throw new Error('Tổng đoạn tạm vượt 150 MiB. Các đoạn trước vẫn giữ; tải từng đoạn hoặc chọn lưu trên thiết bị cho tài liệu lớn hơn.');
-   setSecureJob({...job,chunks,persisted});
-   if(controller.signal.aborted){setNotice('Đã tạm dừng; đoạn vừa hoàn thành được giữ.');return}
-   const next=job.ranges.find(range=>!chunks.some(c=>c.range.start===range.start));
-   if(next)focusReviewedStage(next);
-   setNotice((reused?'Đã xác minh và khôi phục đoạn ':'Đã xử lý đoạn ')+rangeLabel(r)+(next?'. Rà đoạn sau.':'. Đã đủ các đoạn.'))
-  })
+   if(!persisted&&packetSize(chunks)>STAGE_MAX_BYTES)throw Error('Tổng đoạn tạm vượt 150 MiB. Các đoạn trước vẫn giữ.');
+   const updated={...job,chunks,persisted};setSecureJob(updated);
+   setNotice((reused?'Đã xác minh và khôi phục đoạn ':'Đã xử lý đoạn ')+rangeLabel(r));
+   return updated;
+ }
+ async function processReviewedStage(){
+  if(!secureJob||!stageOrderValid||!pendingStage||busy||running.current)return;
+  const job=secureJob,r=pendingStage,selected=pages.slice(r.start,r.end);
+  const ids=new Set(selected.map(p=>p.id)),unresolved=activePhoneHits.filter(h=>ids.has(h.pageId)&&!isApplied(h)).length,checked=selected.filter(scannedForCurrent).length;
+  if(!window.confirm('Xác nhận đã xem và che đúng vùng cần thiết trên trang '+rangeLabel(r)+'. '+(checked<selected.length?'Mới dò '+checked+'/'+selected.length+' trang theo lựa chọn hiện tại. ':'')+(unresolved?'Còn '+unresolved+' vùng gợi ý chưa che. ':'')+'Xử lý hoặc khôi phục đoạn PDF ảnh đã rà này?'))return;
+  await runSecure('Đang tạo đoạn đã che…',async()=>{
+   const controller=new AbortController();ocrAbort.current=controller;
+   const updated=await processSecureRange(job,r,controller);if(!updated||controller.signal.aborted)return;
+   const next=job.ranges.find(range=>!updated.chunks.some(c=>c.range.start===range.start));if(next)focusReviewedStage(next);
+   setNotice('Đã xác minh đoạn '+rangeLabel(r)+(next?'. Rà đoạn sau.':'. Đã đủ các đoạn.'));
+  });
+ }
+ async function runWholeSecure(job:SecureJob,controller:AbortController){
+  const {signal}=controller;
+  try{
+  await preflightAutomaticSecure(pages,job.ranges,{saved:job.persisted?.manifest,hashes:job.persisted?.hashes,chunks:job.chunks,signal});
+  // A resumed persistent run re-verifies every part, even if a previous
+  // session marked it ready. A missing/corrupt part must not appear verified.
+  clearStageFinal();
+  const initial=job.persisted?{...job,chunks:[]}:job;setSecureJob(initial);
+  const completed=await runAutomaticSecure(initial,job.ranges,async(active,r)=>{
+   setBusy('Xác minh '+r.start+'/'+pages.length+' trang · đoạn '+(job.ranges.indexOf(r)+1)+'/'+job.ranges.length+'…');
+   if(active.chunks.some(c=>c.range.start===r.start&&chunkCurrent(c,pages)))return active;
+   const updated=await processSecureRange(active,r,controller,true);
+   if(!updated)throw Error('Không thể tự động xử lý đoạn này. Rà và xác nhận riêng đoạn.');
+   return updated;
+  },signal);
+  await mergeSecureJob(completed,controller,true);
+  }catch(e){if(signal.aborted){setNotice('Đã tạm dừng. Các đoạn hoàn thành vẫn giữ; chọn Tiếp tục tự động để xác minh và xử lý phần còn lại.');return}throw e}
+ }
+ async function continueWholeSecure(){
+  if(!secureJob||!stageOrderValid||!coverCount||busy||running.current)return;
+  if(!sameReviewContext(secureReviewedPages.current,secureReviewContext())&&!confirmWholeSecure(true))return;secureReviewedPages.current=secureReviewContext();setSecureExportView(true);
+  await runSecure('Đang xác minh tiến trình…',async()=>{const controller=new AbortController();ocrAbort.current=controller;await runWholeSecure(secureJob,controller)});
  }
  async function previewReviewedChunk(c:SecureChunk){
   if(busy||!chunkCurrent(c,pages)||!stageOrderValid)return;
@@ -556,23 +604,25 @@ function App(){
    const blob='blob'in c?c.blob:await c.readBlob();downloadFile(blob,resultName('-da-che-'+(c.range.start+1)+'-'+c.range.end));setNotice('Đã yêu cầu tải đoạn '+rangeLabel(c.range)+'. Kiểm tra tệp kết quả.')
   })
  }
- async function finishSecureJob(){
-  if(!secureJob||!stageOrderValid||pendingStage||busy)return;
-  if(!coverCount){setErr('Cần ít nhất một vùng che trong toàn bộ tài liệu.');return}
-  if(packetSize(verifiedChunks)>mergeBudget){setErr('Các đoạn vượt ngân sách ghép an toàn của thiết bị. Hãy tải từng đoạn.');return}
-  await runSecure('Đang ghép các đoạn đã che…',async()=>{
-   const controller=new AbortController();ocrAbort.current=controller;
+ async function mergeSecureJob(job:SecureJob,controller:AbortController,automatic=false){
+  const chunks=job.chunks.filter(c=>chunkCurrent(c,pages));
+  if(job.ranges.length!==chunks.length||!coverCount)throw Error('Chưa xác minh đủ đoạn và vùng che.');
+  if(packetSize(chunks)>mergeBudget){setNotice('Đã xác minh đủ '+pages.length+' trang. Bản ghép vượt ngân sách bộ nhớ; tải các đoạn đã xác minh bên dưới.');return}
    const {mergeReviewedChunks}=await import('./pdf-redact-stages');
-   const bytes=await mergeReviewedChunks(verifiedChunks,pages.length,{signal:controller.signal,maxBytes:mergeBudget,onProgress:(done,total)=>setBusy('Đang ghép '+done+'/'+total+' đoạn…')});
+   const bytes=await mergeReviewedChunks(chunks,pages.length,{signal:controller.signal,maxBytes:mergeBudget,onProgress:(done,total)=>setBusy('Đã xử lý '+pages.length+'/'+pages.length+' trang · đang ghép '+done+'/'+total+' đoạn…')});
    if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
    const draft:PdfPreviewDraft={bytes,filename:resultName('-da-che'),pageCount:pages.length,initialPage:0,fullDocument:true};
-   stageFinalPages.current=pages;setStageFinal(draft);if(workspaceMode&&!secureContinueIntent.current){downloadFile(draft.bytes,draft.filename);if(!secureJob.persisted)setSecureJob(null);setNotice(secureJob.persisted?'Đã yêu cầu tải PDF ghép. Kiểm tra tệp tải xuống rồi dọn tiến trình đã lưu.':'Đã ghép và yêu cầu tải PDF an toàn. Các đoạn tạm đã dọn.')}else{setPreview(draft);setNotice('Đã ghép đủ '+pages.length+' trang. Kiểm tra bản cuối trước khi tải.')}
-  })
+   stageFinalPages.current=pages;setStageFinal(draft);if((workspaceMode||automatic)&&!secureContinueIntent.current&&document.visibilityState==='visible'){downloadFile(draft.bytes,draft.filename);if(!job.persisted)setSecureJob(null);setNotice(job.persisted?'Đã yêu cầu tải PDF ghép. Kiểm tra tệp tải xuống rồi dọn tiến trình đã lưu.':'Đã ghép và yêu cầu tải PDF an toàn. Các đoạn tạm đã dọn.')}else{setSecureExportView(false);setPreview(draft);setNotice('Đã ghép đủ '+pages.length+' trang. Kiểm tra bản cuối trước khi tải.')}
+
+ }
+ async function finishSecureJob(){
+  if(!secureJob||!stageOrderValid||pendingStage||busy||running.current)return;
+  await runSecure('Đang ghép các đoạn đã che…',async()=>{const controller=new AbortController();ocrAbort.current=controller;await mergeSecureJob(secureJob,controller)});
  }
  function clearSecureJob(){
   if(busy)return;
   if((secureJob?.chunks.length||secureJob?.persisted)&&!window.confirm('Xóa toàn bộ đoạn đã xử lý? Chỉ thực hiện sau khi đã kiểm tra tệp tải xuống hoặc muốn bỏ tiến trình. Vùng che hiện tại và tệp gốc không bị xóa.'))return;
-  void runSecure('Đang dọn đoạn tạm…',async()=>{if(secureJob?.persisted)await secureJob.persisted.store.discard(secureJob.persisted.manifest);setSecureJob(null);clearStageFinal();secureContinueIntent.current=false;setNotice('Đã dọn các đoạn tạm.')})
+  void runSecure('Đang dọn đoạn tạm…',async()=>{if(secureJob?.persisted)await secureJob.persisted.store.discard(secureJob.persisted.manifest);setSecureJob(null);clearStageFinal();secureContinueIntent.current=false;secureReviewedPages.current=null;setSecureExportView(false);setNotice('Đã dọn các đoạn tạm.')})
  }
  function discardStoredSecureJob(){
   if(busy||secureJob)return;
@@ -613,22 +663,22 @@ function App(){
  }
  const continueSecureButton=secureFinalCurrent?<Btn primary icon="right" disabled={!!busy} onClick={()=>void continueFromSecure().catch(e=>setErr(errorText(e)))}>Tiếp tục xử lý PDF đã che</Btn>:null;
  const stageControls=<section className="secure-stages" aria-label="Xuất theo đoạn"><div className="context-title"><strong>Xuất an toàn theo đoạn</strong><HelpTip title="Xuất theo đoạn">Chia PDF lớn thành từng phần đã che dạng ảnh. Tải từng đoạn, hoặc ghép nếu đủ bộ nhớ. Tệp gốc không đổi.</HelpTip></div>
-  {!secureJob?<><p className="hint">Ứng dụng tự chọn {suggestedStageSize} trang/đoạn theo thiết bị. Bản ghép tối đa {fmt(mergeBudget)}.</p>{automaticSecureStage(docSize,pages.length,localLargeDevice())&&<><p className="hint">{Math.ceil(pages.length/suggestedStageSize)} đoạn dự kiến · {pages.length} trang</p><Btn primary icon="layers" disabled={!!busy||!coverCount} onClick={()=>{secureContinueIntent.current=false;void startSecureJob(false,true)}}>Bắt đầu xử lý tự động</Btn></>}<Btn icon="undo" disabled={!!busy} onClick={()=>void startSecureJob(true)}>Tiếp tục tiến trình đã lưu</Btn><Btn icon="trash" disabled={!!busy} onClick={discardStoredSecureJob}>Xóa tiến trình đã lưu</Btn></>:<>
+  {!secureJob?<><p className="hint">Ứng dụng tự chọn {suggestedStageSize} trang/đoạn theo thiết bị. Bản ghép tối đa {fmt(mergeBudget)}.</p>{automaticSecureStage(docSize,pages.length,localLargeDevice())&&<><p className="hint">{Math.ceil(pages.length/suggestedStageSize)} đoạn dự kiến · {pages.length} trang</p><Btn primary icon="layers" disabled={!!busy||!coverCount} onClick={()=>{secureContinueIntent.current=false;void startSecureJob(false,true)}}>Bắt đầu xử lý tự động</Btn></>}<Btn icon="undo" disabled={!!busy||!coverCount} onClick={()=>void startSecureJob(true,true)}>Tiếp tục tự động từ tiến trình đã lưu</Btn><Btn disabled={!!busy} onClick={()=>void startSecureJob(true)}>Khôi phục để rà từng đoạn</Btn><Btn icon="trash" disabled={!!busy} onClick={discardStoredSecureJob}>Xóa tiến trình đã lưu</Btn></>:<>
    <strong>{verifiedChunks.length}/{secureJob.ranges.length} đoạn đã xác minh · {fmt(packetSize(verifiedChunks))}</strong>
    <progress value={verifiedChunks.length} max={secureJob.ranges.length} aria-label="Tiến độ đoạn"/>
-   {secureJob.persisted&&<p className="hint">Đã lưu {secureJob.persisted.manifest.parts.length} đoạn trên thiết bị. Khi tiếp tục sau khi đóng trang, rà và khôi phục từng đoạn theo đúng vùng che.</p>}
-   {!stageOrderValid?<p className="warning">Thứ tự/số trang đã đổi. Hoàn tác để khôi phục kế hoạch, hoặc dọn đoạn tạm rồi bắt đầu lại.</p>:pendingStage?<><strong>Đoạn {secureJob.ranges.indexOf(pendingStage)+1}: Trang {rangeLabel(pendingStage)}</strong><p className="hint">2. Rà các trang trong đoạn, thêm vùng che nếu cần rồi xử lý. Đoạn đã lưu chỉ được dùng lại khi đúng kế hoạch; nếu khác sẽ tạo mới.</p><Btn icon="right" disabled={!!busy} onClick={()=>focusReviewedStage(pendingStage)}>Xem trang đầu đoạn</Btn><Btn primary icon="shield" disabled={!!busy} onClick={()=>void processReviewedStage()}>Đã rà, xử lý đoạn này</Btn></>:packetSize(verifiedChunks)>mergeBudget?<p className="warning">Vượt ngân sách ghép {fmt(mergeBudget)}. Tải từng đoạn ở dưới, không ghép tự động.</p>:<Btn primary icon="layers" disabled={!!busy||!coverCount} onClick={()=>void finishSecureJob()} >{workspaceMode&&!secureContinueIntent.current?'3. Ghép và xuất PDF':'Ghép và xem PDF cuối'}</Btn>}
+   {secureJob.persisted&&<p className="hint">Đã lưu {secureJob.persisted.manifest.parts.length} đoạn trên thiết bị. Khi tiếp tục sau khi đóng trang, khôi phục đúng vùng che rồi xác nhận toàn bộ một lần.</p>}
+   {!stageOrderValid?<p className="warning">Thứ tự/số trang đã đổi. Hoàn tác để khôi phục kế hoạch, hoặc dọn đoạn tạm rồi bắt đầu lại.</p>:pendingStage?<><strong>Đoạn {secureJob.ranges.indexOf(pendingStage)+1}: Trang {rangeLabel(pendingStage)}</strong><p className="hint">Xác nhận toàn bộ để xử lý tự động, hoặc rà riêng đoạn này. Đoạn đã lưu chỉ được dùng lại khi đúng kế hoạch; nếu khác phải xác nhận riêng.</p><Btn primary icon="layers" disabled={!!busy||!coverCount} onClick={()=>void continueWholeSecure()}>Tiếp tục tự động</Btn><Btn icon="right" disabled={!!busy} onClick={()=>focusReviewedStage(pendingStage)}>Xem trang đầu đoạn</Btn><Btn primary icon="shield" disabled={!!busy} onClick={()=>void processReviewedStage()}>Đã rà, xử lý đoạn này</Btn></>:packetSize(verifiedChunks)>mergeBudget?<p className="warning">Vượt ngân sách ghép {fmt(mergeBudget)}. Tải từng đoạn ở dưới, không ghép tự động.</p>:<Btn primary icon="layers" disabled={!!busy||!coverCount} onClick={()=>void finishSecureJob()} >{workspaceMode&&!secureContinueIntent.current?'3. Ghép và xuất PDF':'Ghép và xem PDF cuối'}</Btn>}
    {verifiedChunks.length>0&&<details className="stage-detail" open={!pendingStage}><summary>Các đoạn đã xác minh</summary>{verifiedChunks.map(c=><div key={c.range.start}><Btn label={'Xem đoạn '+rangeLabel(c.range)} onClick={()=>void previewReviewedChunk(c)} disabled={!!busy}>Xem trang {rangeLabel(c.range)} · {fmt('blob'in c?c.blob.size:c.size)}</Btn><Btn icon="download" onClick={()=>void downloadReviewedChunk(c)} disabled={!!busy}>Tải đoạn {rangeLabel(c.range)}</Btn></div>)}</details>}
    <p className="hint">{secureJob.persisted?'Đã lưu PDF ảnh đã rà cục bộ. Sau khi kiểm tra các tệp tải xuống, xóa tiến trình để dọn dữ liệu.':'Đoạn tạm giữ trong phiên; tải lại/đóng trang sẽ mất.'}</p><Btn icon="trash" disabled={!!busy} onClick={clearSecureJob}>Dọn đoạn tạm</Btn>
   </>}
   {stageFinal&&secureFinalCurrent&&<><Btn icon="download" disabled={!!busy} onClick={()=>{if(workspaceMode){downloadFile(stageFinal.bytes,stageFinal.filename);setNotice('Đã yêu cầu tải lại bản ghép.')}else setPreview(stageFinal)}}>{workspaceMode?'Tải lại bản ghép':'Xem / tải lại bản ghép'}</Btn>{!secureJob&&<Btn icon="trash" disabled={!!busy} onClick={clearSecureJob}>Dọn bản ghép tạm</Btn>}</>}
  </section>
  async function exportSecure(context='',forContinue=false){
-  if(busy)return
-  if(secureJob){secureContinueIntent.current=forContinue;setMode('phone');setPanel('tools');setPrivacyTab('stage');setNotice('Tiếp tục quy trình theo đoạn trong bảng công cụ.');return}
+  if(busy||running.current)return
+  if(secureJob){secureContinueIntent.current=forContinue;setMode('phone');setPanel('tools');setPrivacyTab('stage');await continueWholeSecure();return}
   if(!coverCount){setErr('Hãy thêm vùng che trước khi xuất bản an toàn.');return}
   secureContinueIntent.current=forContinue;
-  if(automaticSecureStage(docSize,pages.length,localLargeDevice())){setMode('phone');setPanel('tools');setPrivacyTab('stage');setNotice('Tài liệu lớn: tự chia đoạn, rà từng đoạn trước khi xuất.');await startSecureJob(false,true);return}
+  if(automaticSecureStage(docSize,pages.length,localLargeDevice())){setMode('phone');setPanel('tools');setPrivacyTab('stage');setNotice('Tài liệu lớn: xác nhận toàn bộ rồi tự xử lý từng đoạn.');await startSecureJob(false,true);return}
   const unresolved=activePhoneHits.filter(h=>!isApplied(h)).length;
   const review=(unresolved?'Còn '+unresolved+' vùng nghi chứa thông tin nhạy cảm chưa che. ':'')+(phoneScanned&&scannedPageCount<pages.length?'Mới dò '+scannedPageCount+'/'+pages.length+' trang theo lựa chọn hiện tại. ':'');
   if(!window.confirm(context+'Có vùng che, ứng dụng sẽ xuất PDF an toàn dạng ảnh. '+review+'Xác nhận đã rà mọi vùng cần che. Chữ có thể không tìm kiếm/chọn được; liên kết, biểu mẫu và chữ ký số không còn. Tệp gốc giữ nguyên. Tiếp tục?'))return
@@ -640,7 +690,7 @@ function App(){
    const result=await exportRedactedPdf(bytes,masks,{signal:controller.signal,maxPixels:localScanProfile().maxPixels,maxBytes:localSecureStageBudget(),onProgress:(done,total)=>setBusy('Đang tạo bản che: '+done+'/'+total+' trang…')})
    if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError')
    const safeResult:PdfPreviewDraft={bytes:result,filename:resultName('-da-che'),pageCount:pages.length,initialPage:0,fullDocument:true};stageFinalPages.current=pages;setStageFinal(safeResult);
-   if(workspaceMode&&!forContinue){downloadFile(result,safeResult.filename);setMode('phone');setPanel('tools');setNotice('Đã tạo PDF an toàn. Có thể tiếp tục xử lý bản đã che.')}else{setPreview(safeResult);setNotice('Đã tạo PDF mới dạng ảnh, giữ nguyên tệp gốc.')}
+   if(workspaceMode&&!forContinue&&document.visibilityState==='visible'){downloadFile(result,safeResult.filename);setMode('phone');setPanel('tools');setNotice('Đã tạo PDF an toàn. Có thể tiếp tục xử lý bản đã che.')}else{setPreview(safeResult);setNotice('Đã tạo PDF mới dạng ảnh, giữ nguyên tệp gốc.')}
   })
  }
 const workflowLabels=[workflow.rotate&&'Xoay '+workflow.angle+'°',workflow.crop&&'Cắt lề '+workflow.margin+'%',workflow.watermark&&'Thêm dấu chìm',workflow.numbers&&'Đánh số trang từ '+workflow.numberStart,workflow.optimize&&'Tối ưu cấu trúc (giữ chữ)'].filter((x):x is string=>!!x)
@@ -829,7 +879,7 @@ const workflowLabels=[workflow.rotate&&'Xoay '+workflow.angle+'°',workflow.crop
  <header className="topbar"><button className="brand-button" onClick={goHome} aria-label="Về trang chủ Hepi PDF" disabled={!!busy}><Brand/></button>{pages.length?<div className="document-name"><Icon name="file" size={18}/><span>{name}</span><small>{pages.length} trang</small></div>:<span className="header-privacy"><Icon name="shield" size={18}/> Xử lý trực tiếp trên thiết bị</span>}<div className="header-actions"><button type="button" className="btn pdf-workspace-shortcut" title="Không gian PDF" aria-label="Không gian PDF" disabled={!!busy} onClick={openWorkspace}><Icon name="grid"/><span>Không gian PDF</span></button><Btn icon={dark?'sun':'moon'} label={dark?'Giao diện sáng':'Giao diện tối'} onClick={()=>setDark(x=>!x)}/>{workspaceMode&&coverCount>0&&<span className="secure-export-indicator" title="PDF dạng ảnh, chữ không thể tìm kiếm."><Icon name="shield" size={16}/>PDF an toàn</span>}{pages.length>0&&<Btn icon="download" primary disabled={!!busy} onClick={()=>void (workspaceMode?exportWorkspaceDraft():exportOutput())}>{workspaceMode||coverCount||!['textout','toimage','ocr'].includes(mode)?'Xuất PDF':mode==='ocr'&&ocrOutput==='searchable'?'Xuất PDF':'Xuất tệp'}</Btn>}</div></header>
  {err&&<div role="alert" className="error-banner"><span>{err}</span><Btn icon="close" label="Đóng thông báo lỗi" onClick={()=>setErr('')}/></div>}
  {notice&&<div className="toast" role="status"><Icon name="check"/>{notice}</div>}
- {busy&&<div className="busy" role="status"><span className="busy-line"/>{busy}{ocrAbort.current&&<Btn onClick={()=>ocrAbort.current?.abort()} label={mode==='ocr'?'Hủy OCR':'Hủy thao tác'}>Hủy</Btn>}</div>}
+ {busy&&!secureExportView&&!directExportVisible&&<div className="busy" role="status"><span className="busy-line"/>{busy}{ocrAbort.current&&<Btn onClick={()=>ocrAbort.current?.abort()} label={secureRunning.current&&secureJob?'Tạm dừng xuất theo đoạn':mode==='ocr'?'Hủy OCR':'Hủy thao tác'}>{secureRunning.current&&secureJob?'Tạm dừng':'Hủy'}</Btn>}</div>}
  {!pages.length&&!workspaceMode?<main className="home" onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);if(e.dataTransfer.files.length){const files=Array.from(e.dataTransfer.files);const advanced=workspaceMode||files.length>1;const target:Mode=advanced?'edit':files.length>1?'merge':'edit';setWorkspaceMode(advanced);setMode(target);void loadFiles(files,false,target)}}}>
  <section className="home-hero"><div className="hero-copy"><h1>Tài liệu của bạn.<br/><span>Công cụ của bạn.</span></h1><p>Mở, chỉnh sửa và chuyển đổi PDF ngay trên thiết bị.</p><button className={'upload-zone '+(drag?'drag':'')} onClick={()=>pick('edit',undefined,workspaceMode)} disabled={!!busy}><span className="upload-icon"><Icon name="upload" size={26}/></span><span><strong>Mở tệp PDF</strong><small>{workspaceMode?'Chọn một hoặc nhiều PDF, hoặc kéo thả tại đây':'Chọn tệp hoặc kéo thả tại đây'}</small></span><Icon name="right"/></button><button className="btn home-workspace-link" onClick={openWorkspace} disabled={!!busy}><Icon name="grid" size={19}/>Không gian chỉnh sửa PDF</button><button className="demo-link" onClick={()=>void sample()} disabled={!!busy}>Thử với tài liệu mẫu <Icon name="right" size={16}/></button></div><div className="hero-visual" aria-hidden="true"><div className="visual-sheet back-sheet"/><div className="visual-sheet front-sheet"><div className="visual-brand"><Brand/></div><h2>Workspace<br/>notes.</h2><div className="visual-rule"/><div className="visual-rule short"/><div className="visual-highlight"/><div className="visual-lines"/><div className="visual-sign"><Icon name="signature" size={70}/></div></div><div className="visual-tool"><Icon name="pen" size={23}/></div></div></section>
  <section className="tool-section" aria-labelledby="tool-heading">
@@ -886,7 +936,7 @@ const workflowLabels=[workflow.rotate&&'Xoay '+workflow.angle+'°',workflow.crop
  </div>:<div className="operation-panel">{mode==='split'&&<><OptionButtons label="Cách tách" value={splitMode} onChange={setSplitMode} disabled={!!busy} options={[{id:"range",label:"Chọn trang"},{id:"chunks",label:"Theo đoạn"}]}/>{splitMode==='range'?<RangeShortcuts label="Trang cần tách" value={range} onChange={setRange} count={pages.length} current={currentIndex} allValue={'1-'+pages.length} disabled={!!busy}/>:<><label>Số trang mỗi đoạn<select value={chunkSize} onChange={e=>{setChunkSize(+e.target.value);setChunkIndex(0)}}><option value="25">25 trang</option><option value="50">50 trang</option><option value="100">100 trang</option></select></label><div className="chunk-navigation"><Btn icon="left" label="Đoạn trước" disabled={!safeChunk||!!busy} onClick={()=>setChunkIndex(safeChunk-1)}/><div><strong>Đoạn {safeChunk+1}/{chunkTotal}</strong><small>Trang {chunkStart+1}–{chunkEnd}</small></div><Btn icon="right" label="Đoạn sau" disabled={safeChunk>=chunkTotal-1||!!busy} onClick={()=>setChunkIndex(safeChunk+1)}/></div><div className="chunk-guide"><strong>Xuất lần lượt từng đoạn</strong><small>Điện thoại: 25–50 trang/đoạn. Tách/ghép vẫn cần đủ RAM.</small></div></>}</>}{mode==='toimage'&&<><label>Định dạng<select value={imageFormat} onChange={e=>setImageFormat(e.target.value as 'png'|'jpeg')}><option value="png">PNG</option><option value="jpeg">JPG</option></select></label><RangeShortcuts label="Trang xuất ảnh" value={imageRange} onChange={setImageRange} count={pages.length} current={currentIndex} disabled={!!busy}/><p className="hint">Tự chia đoạn và lưu kết quả đã hoàn tất; tải toàn bộ ảnh dưới dạng ZIP.</p></>}{mode==='watermark'&&<label>Nội dung dấu chìm<input value={stamp} onChange={e=>setStamp(e.target.value)}/></label>}{mode==='textout'&&<><label>Định dạng<select value={textFormat} onChange={e=>setTextFormat(e.target.value as typeof textFormat)}><option value="txt">TXT</option><option value="docx">DOCX (văn bản)</option></select></label><p className="hint">DOCX không giữ bố cục, ảnh hoặc bảng.</p></>}{mode==='ocr'&&<><OptionButtons label="Kết quả OCR" value={ocrOutput} onChange={setOcrOutput} disabled={!!busy} options={[{id:"txt",label:"TXT"},{id:"searchable",label:"PDF tìm kiếm",disabled:hasPrivacyMasks}]}/>{hasPrivacyMasks&&<p className="warning">PDF tìm kiếm được bị tắt vì có vùng che/thông tin đang được dò. Tạo bản PDF đã che bằng công cụ riêng.</p>}<label>Ngôn ngữ<select value={ocrLanguage} onChange={e=>setOcrLanguage(e.target.value as typeof ocrLanguage)}><option value="eng+vie">Tiếng Việt + Anh</option><option value="vie">Tiếng Việt</option><option value="eng">Tiếng Anh</option></select></label><label>Ảnh chụp chữ in mờ<select value={ocrEnhance} onChange={e=>setOcrEnhance(e.target.value as typeof ocrEnhance)}><option value="none">Bản gốc</option><option value="contrast">Tăng tương phản</option><option value="grayscale">Thang xám</option><option value="binary">Đen trắng</option></select></label>{ocrEnhance!=='none'&&<small className="hint">Chữ quá nhạt hoặc viết tay có thể bị bỏ sót.</small>}<RangeShortcuts label="Trang cần OCR" value={ocrRange} onChange={setOcrRange} count={pages.length} current={currentIndex} limit={OCR_PAGE_LIMIT} disabled={!!busy}/><p className="hint">OCR theo lô nhỏ, tối đa 100 trang. Kiểm tra kết quả.</p>{ocrOutput==='txt'&&ocrResume&&ocrResume.done>0&&ocrResume.done<ocrResume.total&&<p className="hint">Đã giữ {ocrResume.done}/{ocrResume.total} trang; xuất TXT tiếp tục cùng phạm vi.</p>}{ocrOutput==='searchable'&&<p className="warning">Thêm lớp chữ; không xóa thông tin riêng tư. Tối đa 100 trang/lượt và 120 MB.</p>}</>}{mode==='numbers'&&<><label>Bắt đầu từ số<input type="number" min={1} max={9999} value={numberStart} onChange={e=>setNumberStart(Math.max(1,Math.min(9999,+e.target.value)))}/></label><label>Vị trí<select value={numberPosition} onChange={e=>setNumberPosition(e.target.value as typeof numberPosition)}><option value="bottom-center">Dưới, giữa</option><option value="bottom-right">Dưới, phải</option><option value="bottom-left">Dưới, trái</option><option value="top-center">Trên, giữa</option></select></label></>}{mode==='compress'&&<><OptionButtons label="Cách nén" value={compression} onChange={setCompression} disabled={!!busy} options={[{id:"structure",label:"Giữ chữ"},{id:"scan",label:"Làm rõ scan"},{id:"low",label:"Ảnh · nhẹ"},{id:"medium",label:"Ảnh · vừa"},{id:"high",label:"Ảnh · mạnh"}]}/>{compression==='structure'?<p className="hint">Giữ chữ; dung lượng có thể không giảm. Chữ ký số có thể mất hiệu lực.</p>:<p className="warning">Chuyển trang thành ảnh: mất chữ có thể chọn, liên kết, chữ ký số, mã hóa và biểu mẫu. Kích thước tệp có thể tăng.</p>}</>}{(mode==='images'||(mode==='compress'&&compression==='scan'))&&<><label>Làm rõ bản scan<select value={compression==='scan'&&mode==='compress'&&scanFinish==='none'?'contrast':scanFinish} onChange={e=>setScanFinish(e.target.value as typeof scanFinish)}>{mode==='images'&&<option value="none">Giữ ảnh gốc</option>}<option value="contrast">Tăng tương phản nền giấy</option><option value="grayscale">Xám, giữ nét nhẹ</option><option value="binary">Đen trắng (có thể mất nét mờ)</option></select></label><p className="hint">PDF dạng ảnh. Kiểm tra bản xem trước; tệp gốc không đổi.</p></>}{['merge','organize'].includes(mode)&&<div className="organize-actions"><ContextTabs id="organize-context" label="Nhóm sắp xếp" tabs={[{id:'rotate',name:'Trang & xoay'},{id:'blank',name:'Trang trống'}] as const} value={organizeTab} onChange={setOrganizeTab} disabled={!!busy}/><div className="context-panel organize-context-panel" id="organize-context-panel" role="tabpanel" aria-labelledby={'organize-context-tab-'+organizeTab}>{organizeTab==='rotate'?<>{!workspaceMode&&<><Btn icon="plus" onClick={addPdf}>Thêm PDF</Btn><Btn icon="plus" onClick={blankPage}>Trang trắng</Btn><Btn icon="layers" onClick={duplicatePage}>Nhân đôi trang này</Btn></>}<label>Xoay trang<select value={rotateScope} onChange={e=>setRotateScope(e.target.value as Scope)}><option value="current">Trang hiện tại</option><option value="range">Khoảng trang</option><option value="all">Tất cả trang</option><option value="odd">Trang lẻ</option><option value="even">Trang chẵn</option></select></label>{rotateScope==='range'&&<label>Khoảng trang<input value={rotateRange} onChange={e=>setRotateRange(e.target.value)} placeholder="1, 3-5"/></label>}<Btn icon="rotate" onClick={()=>rotateSelectedPages(90)}>Xoay 90°</Btn>{!workspaceMode&&<Btn icon="trash" disabled={pages.length===1} onClick={deletePage}>Xóa trang này</Btn>}</>:<div className="blank-tool"><h3>Dò trang trống</h3><RangeShortcuts label="Trang cần kiểm tra" value={blankRange} onChange={setBlankRange} count={pages.length} current={currentIndex} limit={500} disabled={!!busy}/><Btn icon="grid" disabled={!!busy} onClick={()=>void detectBlank()}>Dò và chọn trang</Btn><HelpTip title="Trang trống">Chỉ gợi ý, không tự xóa.</HelpTip></div>}</div></div>}{(mode==='split'||mode==='textout'&&textFormat==='txt'||mode==='ocr'&&ocrOutput==='txt'||mode==='compress'&&['low','medium','high'].includes(compression))&&<><Btn icon="layers" disabled={!!busy} onClick={()=>setLargeEntry({kind:mode==='split'?'native-split':mode==='textout'?'native-txt':mode==='ocr'?'ocr-txt':'raster-pdf',returnToDraft:true})}>Xử lý tệp riêng theo đoạn</Btn><p className="hint">Chọn PDF gốc riêng; không dùng các chỉnh sửa của bản thảo này.</p></>}{workspaceMode&&isWorkspaceOutputMode(mode)&&<><HelpTip title="Kết quả riêng">Xuất kết quả riêng, giữ nguyên bản thảo đang chỉnh sửa.</HelpTip><Btn primary icon="download" disabled={!!busy} onClick={()=>void exportOutput()}>{mode==='ocr'?(ocrOutput==='searchable'?'Tạo PDF tìm kiếm được':'Nhận dạng và tải TXT'):mode==='textout'?(textFormat==='docx'?'Tải DOCX':'Tải TXT'):mode==='split'?(splitMode==='chunks'?'Xuất đoạn '+(safeChunk+1)+'/'+chunkTotal:'Tách PDF'):mode==='numbers'?'Tạo PDF đánh số':mode==='watermark'?'Tạo PDF dấu chìm':mode==='compress'?'Nén và xem trước':'Xuất ảnh'}</Btn></>}{!workspaceMode&&<Btn primary icon="download" disabled={!!busy} onClick={()=>void exportOutput()}>{mode==='ocr'?(ocrOutput==='searchable'?'Tạo PDF tìm kiếm được':'Nhận dạng và tải TXT'):mode==='textout'?(textFormat==='docx'?'Tải DOCX':'Tải TXT'):mode==='split'&&splitMode==='chunks'?'Xuất đoạn '+(safeChunk+1)+'/'+chunkTotal:'Xuất tệp'}</Btn>}</div>}
  </aside></ResizableWorkspace>
  <nav className="mobile-bottom"><Btn icon="grid" active={panel==='pages'} onClick={()=>setPanel(panel==='pages'?null:'pages')}>Trang</Btn><Btn icon="edit" active={panel==='tools'} onClick={()=>setPanel(panel==='tools'?null:'tools')}>Công cụ</Btn><Btn icon="download" primary disabled={!!busy} onClick={()=>void (workspaceMode?exportWorkspaceDraft():exportOutput())}>{workspaceMode||coverCount||!['textout','toimage','ocr'].includes(mode)?'Xuất PDF':mode==='ocr'&&ocrOutput==='searchable'?'Xuất PDF':'Xuất tệp'}</Btn></nav>{panel&&<button className="drawer-backdrop" aria-label="Đóng bảng điều khiển" onClick={()=>setPanel(null)}/>}
- </>}{preview&&<React.Suspense fallback={<div className="preview-loading" role="dialog" aria-modal="true" aria-label="Đang chuẩn bị bản xem trước"><div><span>Đang chuẩn bị xem trước…</span><Btn onClick={()=>setPreview(null)}>Hủy</Btn></div></div>}><PdfExportPreview bytes={preview.bytes} filename={preview.filename} pageCount={preview.pageCount} initialPage={preview.initialPage} onDownload={downloadPreview} onContinue={preview===stageFinal&&secureFinalCurrent?()=>continueFromSecure():!coverCount&&!secureJob&&preview!==stageFinal?()=>adoptResult(new Blob([new Uint8Array(preview.bytes)],{type:'application/pdf'}),preview.filename):undefined} continueLabel={preview===stageFinal?'Tiếp tục xử lý bản đã che':'Dùng PDF này để tiếp tục'} onClose={()=>setPreview(null)}/></React.Suspense>}
+ </>}{secureExportView&&!preview&&<ExportProgress working={!!busy} title={busy?'Đang xuất PDF đã che':'Tiến trình xuất PDF đã che'} status={busy||notice||(secureFinalCurrent?'PDF đã che sẵn sàng.':pendingStage?'Các đoạn đã lưu vẫn còn.':'Đã xác minh hết đoạn; xem kết quả hoặc tải từng phần.')} error={err} pages={{done:verifiedChunks.reduce((n,c)=>n+c.range.end-c.range.start,0),total:pages.length}} parts={busy&&/đang ghép (\d+)\/(\d+) đoạn/.test(busy)?{done:Number(busy.match(/đang ghép (\d+)\/(\d+) đoạn/)?.[1]),total:Number(busy.match(/đang ghép (\d+)\/(\d+) đoạn/)?.[2])}:secureFinalCurrent&&secureJob?{done:secureJob.ranges.length,total:secureJob.ranges.length}:undefined} onPause={busy&&ocrAbort.current?()=>ocrAbort.current?.abort():undefined} onResume={!busy?(secureFinalCurrent?()=>{if(stageFinal){downloadFile(stageFinal.bytes,stageFinal.filename);setNotice('Đã yêu cầu tải PDF đã che.')}}:secureJob&&stageOrderValid&&coverCount&&(pendingStage||packetSize(verifiedChunks)<=mergeBudget)?()=>void continueWholeSecure():undefined):undefined} resumeLabel={secureFinalCurrent?'Tải lại PDF đã che':pendingStage?'Tiếp tục tự động':'Chuẩn bị lại tệp'} onClose={()=>setSecureExportView(false)}/>} {directExportVisible&&busy&&!secureExportView&&!preview&&<ExportProgress working title="Đang xuất PDF" status={busy} pages={/^(OCR PDF:|OCR TXT:|Nén ảnh:|Làm rõ scan:|Đang tạo bản che:)/.test(busy)&&/\d+\/\d+/.test(busy)?{done:Number(busy.match(/(\d+)\/(\d+)/)?.[1]),total:Number(busy.match(/(\d+)\/(\d+)/)?.[2])}:undefined} onPause={ocrAbort.current?()=>ocrAbort.current?.abort():undefined}/>} {preview&&<React.Suspense fallback={<div className="preview-loading" role="dialog" aria-modal="true" aria-label="Đang chuẩn bị bản xem trước"><div><span>Đang chuẩn bị xem trước…</span><Btn onClick={()=>setPreview(null)}>Hủy</Btn></div></div>}><PdfExportPreview bytes={preview.bytes} filename={preview.filename} pageCount={preview.pageCount} initialPage={preview.initialPage} onDownload={downloadPreview} onContinue={preview===stageFinal&&secureFinalCurrent?()=>continueFromSecure():!coverCount&&!secureJob&&preview!==stageFinal?()=>adoptResult(new Blob([new Uint8Array(preview.bytes)],{type:'application/pdf'}),preview.filename):undefined} continueLabel={preview===stageFinal?'Tiếp tục xử lý bản đã che':'Dùng PDF này để tiếp tục'} onClose={()=>setPreview(null)}/></React.Suspense>}
  </div>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

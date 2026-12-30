@@ -27,3 +27,6 @@ export function savedLargeJobPresentation(job:JobManifest|null,sourceHash:string
  // the result of the current selection/draft. It remains explicitly downloadable.
  return {matched,mismatched,requestedConflict,oldResult:!matched||requestedConflict};
 }
+
+/** Automatic download is foreground-only and never triggered on restoration. */
+export function shouldAutoDownload(job:JobManifest,signal:AbortSignal,live:boolean,visibility:string){return live&&!signal.aborted&&visibility==='visible'&&job.units.length>0&&job.parts.length===job.units.length}

@@ -65,3 +65,34 @@ test('reject malformed image stage names, duplicate external paths',async()=>{
  const {store,done}=await produce('pdf-images',1,1,async()=>new Blob([new Uint8Array(zipSync({'../bad.jpg':new Uint8Array([1])},{level:0}))],{type:'application/zip'}));
  await assert.rejects(()=>exportLargeResult(store,done,{device:mobile}),/không hợp lệ/);
 });
+
+test('complete export uses one authoritative storage transaction, verifies every part and rejects stale identity before creating sink',async()=>{
+ const {store,files,done}=await produce('native-txt',350,5,async pages=>new Blob([pages.map(p=>'FIXTURE-'+p).join('\n\n')],{type:'text/plain;charset=utf-8'}));
+ let transactions=0,manifestReads=0,partReads=0;
+ const counted={...store,transaction:<T>(fn:(b:JobBackend)=>Promise<T>)=>{transactions++;return store.transaction(b=>fn({...b,read:async key=>{if(key==='manifest.json')manifestReads++;else partReads++;return b.read(key)}}))}};
+ const result=await exportLargeResult(counted,done,{device:mobile});assert.equal(transactions,1);assert.equal(manifestReads,1);assert.equal(partReads,70);assert.equal((await result.blob.text()).split('\n\n').length,350);await result.dispose();
+ let sinkOpened=false;const bad={...done,createdAt:done.createdAt+1};
+ await assert.rejects(exportLargeResult(counted,bad,{device:mobile,sinkFactory:async()=>{sinkOpened=true;throw Error('unexpected sink')}}),/thay đổi/);assert.equal(sinkOpened,false);
+ const victim='part-'+done.id+'-0069.bin';const old=files.get(victim);assert(old);files.set(victim,new Blob(['X'.repeat(old.size)],{type:old.type}));
+ await assert.rejects(exportLargeResult(counted,done,{device:mobile}),/bị thiếu hoặc hỏng/);
+});
+
+test('concurrent discard cannot interleave with assembled result; output remains exact and lock releases',async()=>{
+ const files=new Map<string,Blob>(),backend:JobBackend={kind:'test',read:async k=>files.get(k)??null,write:async(k,v)=>{files.set(k,v)},remove:async k=>{files.delete(k)},clear:async()=>{files.clear()}};
+ let queue=Promise.resolve();const lock=<T>(fn:()=>Promise<T>)=>{const task=queue.then(fn);queue=task.then(()=>{},()=>{});return task};
+ const store=createJobStore(backend,lock),identity={kind:'native-txt',source:await fingerprintSource(new Blob(['FIXTURE SOURCE'])),params:await fingerprintValue({kind:'native-txt'}),units:[[0],[1],[2]]};
+ const job=await createLocalJob(store,identity),done=await runLocalJob(store,job,identity,async p=>new Blob([p.join()],{type:'text/plain'}));
+ let discard:Promise<void>|undefined,deleted=false;
+ const result=await exportLargeResult(store,done,{device:mobile,onProgress:n=>{if(n===1){discard=store.discard(done).then(()=>{deleted=true});assert.equal(deleted,false)}if(n===2)assert.equal(deleted,false)}});
+ assert.equal(await result.blob.text(),'0\n\n1\n\n2');await discard;assert(deleted);assert.equal(await store.read(),null);await result.dispose();
+});
+
+test('bounded file-backed writes preserve exact text and flattened ZIP while reducing write calls',async()=>{
+ let tinyWrites=0,blobWrites=0,maxWrite=0;const makeSink=()=>{const parts:BlobPart[]=[];return{write:async (b:Uint8Array<ArrayBuffer>)=>{tinyWrites++;parts.push(b.slice())},writeSmallBlob:async (b:Blob)=>{blobWrites++;maxWrite=Math.max(maxWrite,b.size);parts.push(b)},finish:async(type:string)=>({blob:new Blob(parts,{type}),dispose:async()=>{}}),abort:async()=>{parts.length=0}}};
+ const txt=await produce('native-txt',350,10,async p=>new Blob([p.map(i=>'FIXTURE-'+i).join('\n\n')],{type:'text/plain'}));
+ const t=await exportLargeResult(txt.store,txt.done,{device:mobile,sinkFactory:async()=>makeSink()});assert.equal((await t.blob.text()).split('\n\n').length,350);assert.equal(blobWrites,35);assert.equal(tinyWrites,0);await t.dispose();
+ blobWrites=0;tinyWrites=0;maxWrite=0;
+ const jpg=await produce('pdf-images',500,5,async p=>new Blob([new Uint8Array(zipSync(Object.fromEntries(p.map(i=>['trang-'+String(i+1).padStart(4,'0')+'.jpg',new TextEncoder().encode('FIXTURE-'+i+'-'+ 'x'.repeat(2500))])),{level:0}))],{type:'application/zip'}));
+ const z=await exportLargeResult(jpg.store,jpg.done,{device:mobile,sinkFactory:async()=>makeSink()});const files=unzipSync(new Uint8Array(await z.blob.arrayBuffer()));assert.equal(Object.keys(files).length,500);for(let i=0;i<500;i++)assert.equal(new TextDecoder().decode(files['trang-'+String(i+1).padStart(4,'0')+'.jpg']),'FIXTURE-'+i+'-'+'x'.repeat(2500));
+ assert(blobWrites<30);assert(maxWrite<=4*1024*1024);await z.dispose();
+});

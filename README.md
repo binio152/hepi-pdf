@@ -184,3 +184,10 @@ Mã nguồn ứng dụng đầy đủ, không gồm cấu hình hosting riêng. 
 - Test mới: chuỗi duplex → nhân đôi → đảo trang → xoay/cắt → đánh số/dấu chìm → tách/gộp → metadata/DOCX; điền/làm phẳng → sắp xếp; tách–dừng–tiếp tục 350/650 trang tổng hợp; kiểm thử hồi quy fit khi trở từ tiện ích. Các hồ sơ tổng hợp không chứng minh hiệu năng trên Android 6 GB vật lý.
 
 - Mở kết quả PDF giữ bản thảo cũ đến khi đọc thành công, chặn thao tác trùng, thông báo lỗi trong màn hình kết quả. Kết quả đã lưu của tác vụ khác và từng phần PDF được ghi nhãn/xác nhận riêng. Luồng che để chuyển đổi mở bản xem trước an toàn thay vì tự tải xuống bản trung gian.
+
+## V0.10.9 — tự động xuất và màn tiến trình
+
+- Xuất theo đoạn: bấm một lần Bắt đầu và tải kết quả (đồng ý lưu đầu ra tạm, không lưu PDF gốc); tự xử lý, kiểm tra, ghép và yêu cầu tải nếu app còn hiển thị. Dừng hoặc lỗi không xóa phần đã xác minh. Nếu ghép dừng, tải lại bản tổng không xử lý lại trang. Tải về là yêu cầu tới trình duyệt, không thể xác nhận tiến độ ghi vào Downloads. Không thêm chạy ngầm.
+- PDF đã che: xác nhận một lần đã rà toàn bộ tài liệu; tự xử lý từng đoạn với đúng kế hoạch. Tạm dừng/tiếp tục cùng bản thảo và kết quả dò không hỏi lại; thay đổi vùng che/kế hoạch hoặc khôi phục sau reload cần rà/xác nhận, đoạn lưu khác kế hoạch không bị tự ghi đè. Tài liệu vượt ngân sách ghép giữ các đoạn đã xác minh riêng.
+- Popup tiến trình trên PC/toàn màn hình trên mobile, hiển thị số trang đã xác minh, chuẩn bị đầu ra, dừng/tiếp tục và tải lại. Không thêm cache trang hay chạy ngầm.
+- Tối ưu xuất tổng bằng một giao dịch khóa dữ liệu đã xác minh, ghi văn bản nhỏ và nhóm lệnh ghi ZIP trong bộ đệm tạm 256 KiB (ngoài khối đầu vào hiện tại). Giữ kiểm hash và ngân sách RAM. [So sánh benchmark trước/sau](BENCHMARK-0.10.9.md).

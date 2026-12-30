@@ -107,3 +107,71 @@ test('unreadable-only secure recovery cannot erase a new readable manifest',asyn
  assert.deepEqual(await other.read(),created);
  await other.discard(created);assert.equal(m.values.size,0)
 });
+
+test('single reviewed plan automatically commits sequential stages, stops on cancel, restores exact source and merges verified output',async()=>{
+ const {preflightAutomaticSecure,runAutomaticSecure}=await import('../src/pdf-secure-auto.ts');
+ const m=memoryStore(),store=m.make(),source=page('synthetic QA').source!;
+ const pages=Array.from({length:12},(_,index)=>({...page('synthetic QA'),source,index}));
+ const ranges=stageRanges(pages.length,5),hashes=new Map<Uint8Array,string>();
+ let manifest=await store.create(await secureOrderIdentity(pages,hashes),pages.length,5);
+ const aborted=new AbortController(),calls:number[]=[];
+ async function commit(current:typeof manifest,range:typeof r,signal?:AbortSignal){
+  calls.push(range.start);
+  const selected=pages.slice(range.start,range.end),plan=await securePlanIdentity(selected,range,hashes,signal);
+  const previous=current.parts.find(p=>p.range.start===range.start);
+  if(previous){assert.equal(previous.plan,plan);await store.getPart(current,previous,plan,signal);return current}
+  return (await store.savePart(current,range,plan,await imagePages(selected.length),true,signal)).manifest;
+ }
+ await preflightAutomaticSecure(pages,ranges,{saved:manifest,hashes});
+ await assert.rejects(runAutomaticSecure(manifest,ranges,async(current,range)=>{
+  const next=await commit(current,range,aborted.signal);if(range.start===0)aborted.abort();return next;
+ },aborted.signal),{name:'AbortError'});
+ assert.deepEqual(calls,[0]);manifest=(await store.read())!;assert.equal(manifest.parts.length,1);
+ const restored=pages.map(p=>({...p,source:{bytes:p.source!.bytes.slice()},overlays:p.overlays.map(o=>({...o,id:'fresh'}))}));
+ const freshHashes=new Map<Uint8Array,string>();
+ await preflightAutomaticSecure(restored,ranges,{saved:manifest,hashes:freshHashes});
+ const final=await runAutomaticSecure(manifest,ranges,(current,range)=>commit(current,range));
+ assert.deepEqual(calls,[0,0,5,10]);assert.equal(final.parts.length,3);
+ const refs=final.parts.map(part=>({range:part.range,pages:restored.slice(part.range.start,part.range.end),size:part.bytes,readBlob:()=>store.getPart(final,part,part.plan)}));
+ const result=await mergeReviewedChunks(refs,12,{maxBytes:30*1024**2});
+ const pdf=await PDFDocument.load(result,{updateMetadata:false});assert.equal(pdf.getPageCount(),12);
+ assert(!Buffer.from(result).toString('latin1').includes('synthetic QA'));
+ assert.deepEqual(pages[0].source!.bytes,source.bytes);
+ const json=await m.values.get('manifest.json')!.text();assert(!json.includes('synthetic QA'));assert(!json.includes('source'));
+ await assert.rejects(mergeReviewedChunks(refs.slice(0,2),12),/Chưa xử lý đủ/);
+});
+test('automatic preflight refuses changed later mask, lost mask, incorrect source/order or incomplete ranges without rewriting prior checkpoint',async()=>{
+ const {preflightAutomaticSecure,runAutomaticSecure}=await import('../src/pdf-secure-auto.ts');
+ const m=memoryStore(),store=m.make(),source=page('synthetic').source!;
+ const pages=Array.from({length:11},(_,index)=>({...page('synthetic'),source,index}));
+ const ranges=stageRanges(11,5);
+ let manifest=await store.create(await secureOrderIdentity(pages),11,5);
+ const last=ranges[2],plan=await securePlanIdentity(pages.slice(last.start,last.end),last);
+ manifest=(await store.savePart(manifest,last,plan,await imagePages(1),true)).manifest;
+ const changed=pages.map((p,i)=>i===10?{...p,overlays:p.overlays.map(a=>a.kind==='cover'?{...a,x:.3}:a)}:p);
+ const removed=pages.map((p,i)=>i===10?{...p,overlays:p.overlays.filter(a=>a.kind!=='cover')}:p);
+ const wrongSource=pages.map(p=>({...p,source:{bytes:new TextEncoder().encode('different synthetic source')}}));
+ let calls=0;
+ async function attempt(current:typeof pages,selected=ranges){
+  await preflightAutomaticSecure(current,selected,{saved:manifest});
+  await runAutomaticSecure(manifest,selected,async m=>{calls++;return m});
+ }
+ await assert.rejects(attempt(changed),/không khớp/);
+ await assert.rejects(attempt(removed),/không khớp/);
+ await assert.rejects(attempt(wrongSource),/Tài liệu gốc/);
+ await assert.rejects(attempt([...pages].reverse()),/thứ tự/);
+ await assert.rejects(attempt(pages,ranges.slice(0,2)),/chưa đủ trang/);
+ assert.equal(calls,0);assert.deepEqual(await store.read(),manifest);
+ assert.equal((await store.getPart(manifest,manifest.parts[0],plan)).size,manifest.parts[0].bytes);
+ const aborted=new AbortController();aborted.abort();
+ await assert.rejects(preflightAutomaticSecure(pages,ranges,{saved:manifest,signal:aborted.signal}),{name:'AbortError'});
+ const memory={range:last,pages:pages.slice(last.start,last.end),blob:await imagePages(1)};
+ await assert.rejects(preflightAutomaticSecure(changed,ranges,{chunks:[memory]}),/đã đổi/);
+});
+
+
+test('paused secure confirmation can be reused only when page and scan contexts remain exact',async()=>{
+ const {sameReviewContext}=await import('../src/pdf-secure-auto.ts');const pages=[{id:'fixture'}],hits=[{id:'fixture-hit'}],scanned={fixture:true},fields=['custom'];const initial=[pages,hits,scanned,fields,'TEST',false];
+ assert(sameReviewContext(initial,[pages,hits,scanned,fields,'TEST',false]));
+ for(const changed of [[pages,[...hits],scanned,fields,'TEST',false],[pages,hits,{...scanned},fields,'TEST',false],[[...pages],hits,scanned,fields,'TEST',false],[pages,hits,scanned,fields,'OTHER',false],[pages,hits,scanned,fields,'TEST',true]])assert(!sameReviewContext(initial,changed));assert(!sameReviewContext(null,initial));
+});

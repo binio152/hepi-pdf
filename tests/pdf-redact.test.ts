@@ -127,3 +127,35 @@ test('secure derived PDF can be reordered, duplicated, cropped, numbered and wat
  }finally{await doc.destroy()}
  const raw=Buffer.from(final.bytes).toString('latin1');assert(!raw.includes(PHONE));assert(!raw.includes(PRIVATE));
 });
+
+test('automatic whole-review stages create actual redacted raster pages and merge without hidden source objects',async()=>{
+ const {assemblePdf}=await import('../src/pdf-engine.ts');
+ const {preflightAutomaticSecure,runAutomaticSecure}=await import('../src/pdf-secure-auto.ts');
+ const {stageRanges,mergeReviewedChunks,validateReviewedRaster}=await import('../src/pdf-redact-stages.ts');
+ const fixture=await PDFDocument.create();fixture.setTitle(PRIVATE);const font=await fixture.embedFont(StandardFonts.Helvetica);const p=fixture.addPage([300,400]);p.setCropBox(20,30,260,330);p.setRotation(degrees(90));p.drawText(PHONE,{x:80,y:90,size:20,font,rotate:degrees(90)});
+ const original=await fixture.save(),snapshot=original.slice(),refs=Array.from({length:6},()=>({bytes:original,pageIndex:0}));
+ const input=await assemblePdf(refs),before=input.slice();
+ const identityPages=Array.from({length:6},(_,index)=>({source:{bytes:input},index,rotation:0,width:330,height:260,overlays:[{kind:'cover' as const,page:0,x:40/330,y:30/260,width:170/330,height:60/260,color:'#000000'}]}));
+ const ranges=stageRanges(6,5);
+ await preflightAutomaticSecure(identityPages,ranges);
+ type Chunk={range:typeof ranges[number];pages:typeof identityPages;blob:Blob};
+ const chunks=await runAutomaticSecure<Chunk[]>([],ranges,async(done,range)=>{
+  const selection=identityPages.slice(range.start,range.end),stage=await assemblePdf(selection.map(p=>({bytes:input,pageIndex:p.index})));
+  const masks:RedactionMask[]=selection.map((p,i)=>({...p.overlays[0],page:i,color:'#000000'}));
+  const bytes=await createRedactedImagePdf(await adapter(stage),masks,{scale:2});
+  const blob=new Blob([new Uint8Array(bytes)],{type:'application/pdf'});
+  await validateReviewedRaster(blob,selection.length);
+  return [...done,{range,pages:selection,blob}];
+ });
+ assert.equal(chunks.length,2);assert.deepEqual(input,before);assert.deepEqual(original,snapshot);
+ const output=await mergeReviewedChunks(chunks,6),pdf=await open(output);
+ try{
+  assert.equal(pdf.numPages,6);assert.equal(await pdf.getAttachments(),null);
+  for(let index=0;index<6;index++){
+   const r=await rendered(pdf,index,2);assert.equal((await r.page.getTextContent()).items.length,0);assert.equal((await r.page.getAnnotations()).length,0);
+   const pixel=[...r.ctx.getImageData(Math.round(100/330*r.canvas.width),Math.round(60/260*r.canvas.height),1,1).data].slice(0,3);
+   assert(pixel.every(v=>v<16),'opaque mask after automatic merge '+pixel);
+  }
+ }finally{await pdf.destroy()}
+ const raw=Buffer.from(output).toString('latin1');assert(!raw.includes(PHONE));assert(!raw.includes(PRIVATE));
+});

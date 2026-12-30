@@ -70,3 +70,8 @@ test('workspace plan fingerprint binds source, page order, rotation, crop and ov
   assert.equal(await (await store.getPart(done,0)).text(),'0');
   assert.equal(await (await store.getPart(done,1)).text(),'1');
  });
+
+test('automatic download requires complete foreground job and active non-aborted controller',async()=>{
+ const {shouldAutoDownload}=await import('../src/pdf-large-view-state.ts');const completed={...original,parts:[...original.parts,{size:1,sha256:hash('d'),type:'application/zip'}]};const ctrl=new AbortController();
+ assert(shouldAutoDownload(completed,ctrl.signal,true,'visible'));assert(!shouldAutoDownload(original,ctrl.signal,true,'visible'));assert(!shouldAutoDownload(completed,ctrl.signal,true,'hidden'));assert(!shouldAutoDownload(completed,ctrl.signal,false,'visible'));ctrl.abort();assert(!shouldAutoDownload(completed,ctrl.signal,true,'visible'));
+});

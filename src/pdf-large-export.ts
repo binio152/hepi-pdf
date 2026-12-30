@@ -1,5 +1,5 @@
 import {Zip,ZipPassThrough,Unzip,UnzipPassThrough} from 'fflate';
-import type {JobManifest,LocalJobStore} from './pdf-local-jobs';
+import {withVerifiedExportParts,type JobManifest,type LocalJobStore} from './pdf-local-jobs.ts';
 import {partFilename,type LargeKind,type DeviceBudget} from './pdf-large-plan.ts';
 
 const MiB=1024*1024,CHUNK=1024*1024,EXPORT_DIR='hepi-pdf-large-exports-v1';
@@ -54,7 +54,7 @@ export async function cleanupLargeExportTemps(jobId?:string,now=Date.now()):Prom
 type ExportMode='auto'|'archive';
 type ExportFormat='text'|'pdf'|'zip';
 export type LargeDownload={blob:Blob;name:string;format:ExportFormat;dispose:()=>Promise<void>;combinedPdfFallback?:boolean;temporaryFile?:boolean};
-type Sink={write(bytes:Uint8Array<ArrayBuffer>):Promise<void>;finish(type:string):Promise<{blob:Blob;dispose:()=>Promise<void>;temporaryFile?:boolean}>;abort():Promise<void>};
+type Sink={write(bytes:Uint8Array<ArrayBuffer>):Promise<void>;writeSmallBlob?:(blob:Blob)=>Promise<void>;finish(type:string):Promise<{blob:Blob;dispose:()=>Promise<void>;temporaryFile?:boolean}>;abort():Promise<void>};
 type ExportOptions={signal?:AbortSignal;device:DeviceBudget;mode?:ExportMode;onProgress?:(parts:number,total:number)=>void;sinkFactory?:(expectedBytes:number,device:DeviceBudget)=>Promise<Sink>};
 const cancelled=()=>new DOMException('Đã tạm dừng.','AbortError');
 function check(signal?:AbortSignal){if(signal?.aborted)throw cancelled()}
@@ -94,6 +94,7 @@ async function defaultSink(expected:number,device:DeviceBudget,jobId:string):Pro
    let closed=false;
    return {
     async write(bytes){if(closed)throw Error('Tệp xuất đã đóng.');await stream.write(bytes)},
+    async writeSmallBlob(blob){if(closed||blob.size>4*MiB+2)throw Error('Khối xuất không hợp lệ.');await stream.write(blob)},
     async finish(type){await stream.close();closed=true;try{const file=await h.getFile();return {blob:file.slice(0,file.size,type),dispose:remove,temporaryFile:true}}catch(e){await remove();throw e}},
     async abort(){if(!closed)try{await stream.abort()}catch{}closed=true;await remove()}
    }
@@ -110,25 +111,27 @@ async function* readChunks(blob:Blob,signal?:AbortSignal){
 }
 async function writeBlob(sink:Sink,blob:Blob,signal?:AbortSignal){for await(const chunk of readChunks(blob,signal)){check(signal);await sink.write(chunk)}}
 const basename=(m:JobManifest)=>m.kind==='ocr-txt'?'hepi-ocr':m.kind==='native-txt'?'hepi-text':m.kind==='pdf-images'?'hepi-anh':m.kind==='native-split'?'hepi-pdf-tach':'hepi-pdf-nen';
-async function streamText(store:LocalJobStore,m:JobManifest,options:ExportOptions):Promise<LargeDownload>{
+async function streamText(readPart:(index:number)=>Promise<Blob>,m:JobManifest,options:ExportOptions):Promise<LargeDownload>{
  const expected=sum(m)+2*m.parts.length;if(expected>MAX_TEXT_BYTES)throw Error('TXT tổng vượt giới hạn an toàn 512 MiB. Tải từng phần đã lưu.');
  const sink=await (options.sinkFactory?options.sinkFactory(expected,options.device):defaultSink(expected,options.device,m.id));let finished=false;
  try{
   for(let i=0;i<m.parts.length;i++){
-   check(options.signal);const part=await store.getPart(m,i);
-   if(i)await sink.write(new Uint8Array([10,10]));
-   await writeBlob(sink,part,options.signal);options.onProgress?.(i+1,m.parts.length)
+   check(options.signal);const part=await readPart(i);
+   // A small text part can be passed to the file-backed stream as a Blob.
+   // For larger parts or in-memory sinks keep the bounded, cancellable path.
+   if(sink.writeSmallBlob&&part.size<=4*MiB){check(options.signal);await sink.writeSmallBlob(i?new Blob([new Uint8Array([10,10]),part]):part);check(options.signal)}
+   else{if(i)await sink.write(new Uint8Array([10,10]));await writeBlob(sink,part,options.signal)}options.onProgress?.(i+1,m.parts.length)
   }
   check(options.signal);const result=await sink.finish('text/plain;charset=utf-8');finished=true;
   if(options.signal?.aborted){await result.dispose();check(options.signal)}
   return {...result,format:'text',name:basename(m)+'.txt'}
  }finally{if(!finished)await sink.abort()}
 }
-async function mergeRaster(store:LocalJobStore,m:JobManifest,options:ExportOptions):Promise<LargeDownload>{
+async function mergeRaster(readPart:(index:number)=>Promise<Blob>,m:JobManifest,options:ExportOptions):Promise<LargeDownload>{
  const {PDFDocument}=await import('pdf-lib');check(options.signal);const output=await PDFDocument.create();
  const cap=(constrained(options.device)?16:40)*MiB;
  for(let i=0;i<m.parts.length;i++){
-  check(options.signal);const blob=await store.getPart(m,i);
+  check(options.signal);const blob=await readPart(i);
   if(blob.type!=='application/pdf')throw Error('Định dạng đoạn PDF không hợp lệ.');
   const source=await PDFDocument.load(await blob.arrayBuffer(),{ignoreEncryption:false});
   if(source.getPageCount()!==m.units[i].length)throw Error('Số trang đoạn PDF đã lưu không khớp.');
@@ -139,15 +142,23 @@ async function mergeRaster(store:LocalJobStore,m:JobManifest,options:ExportOptio
  if(bytes.byteLength>cap)throw Error('Bản PDF tổng vượt ngân sách bộ nhớ.');
  return {blob:new Blob([new Uint8Array(bytes)],{type:'application/pdf'}),name:basename(m)+'.pdf',format:'pdf',dispose:async()=>{}}
 }
-async function streamArchive(store:LocalJobStore,m:JobManifest,options:ExportOptions):Promise<LargeDownload>{
+async function streamArchive(readPart:(index:number)=>Promise<Blob>,m:JobManifest,options:ExportOptions):Promise<LargeDownload>{
  const expected=sum(m)+Math.max(m.parts.length,pages(m))*256+1024;
  if(expected>MAX_ZIP_BYTES)throw Error('Kích thước ZIP tổng vượt giới hạn an toàn 2 GiB. Tải từng phần đã lưu.');
- const sink=await (options.sinkFactory?options.sinkFactory(expected,options.device):defaultSink(expected,options.device,m.id));let finished=false,zipError:unknown,ended=false,totalWritten=0;
+ const sink=await (options.sinkFactory?options.sinkFactory(expected,options.device):defaultSink(expected,options.device,m.id));let finished=false,zipError:unknown,ended=false,totalWritten=0,pendingBytes=0;
  const pending:Uint8Array<ArrayBuffer>[]=[];
- const zip=new Zip((err,chunk,final)=>{if(err){zipError=err;return}if(chunk.length)pending.push(chunk);if(final)ended=true});
- async function flush(){
-  if(zipError)throw zipError;
-  for(const chunk of pending.splice(0)){check(options.signal);totalWritten+=chunk.byteLength;if(totalWritten>MAX_ZIP_BYTES)throw Error('Tệp ZIP tổng vượt giới hạn an toàn.');await sink.write(chunk)}
+ const zip=new Zip((err,chunk,final)=>{if(err){zipError=err;return}if(chunk.length){pending.push(sink.writeSmallBlob?chunk.slice():chunk);pendingBytes+=chunk.length}if(final)ended=true});
+ async function flush(force=false){
+  if(zipError)throw zipError;check(options.signal);
+  // Combine small ZIP headers/body/footer writes only for a file-backed sink.
+  // At most a 256 KiB pending batch plus the currently processed 1 MiB chunk;
+  // no durable cache or accumulation of the complete output.
+  if(sink.writeSmallBlob&&!force&&pendingBytes<256*1024)return;
+  if(!pendingBytes)return;
+  const bytes=pendingBytes,chunks=pending.splice(0);pendingBytes=0;
+  totalWritten+=bytes;if(totalWritten>MAX_ZIP_BYTES)throw Error('Tệp ZIP tổng vượt giới hạn an toàn.');
+  if(sink.writeSmallBlob&&bytes<=4*MiB){await sink.writeSmallBlob(new Blob(chunks));check(options.signal)}
+  else for(const chunk of chunks){check(options.signal);await sink.write(chunk)}
  }
  async function appendBlob(name:string,blob:Blob){
   const entry=new ZipPassThrough(name);zip.add(entry);await flush();
@@ -171,30 +182,29 @@ async function streamArchive(store:LocalJobStore,m:JobManifest,options:ExportOpt
  }
  try{
   for(let i=0;i<m.parts.length;i++){
-   check(options.signal);const blob=await store.getPart(m,i);
+   check(options.signal);const blob=await readPart(i);
    if(m.kind==='pdf-images'){if(blob.type!=='application/zip')throw Error('Định dạng đoạn ảnh không hợp lệ.');await appendImages(blob,m.units[i])}
    else {if(m.kind==='native-split'&&blob.type!=='application/pdf')throw Error('Đoạn PDF gốc không hợp lệ.');await appendBlob(partFilename(m.kind as LargeKind,m.units,i),blob)}
    options.onProgress?.(i+1,m.parts.length)
   }
-  zip.end();await flush();check(options.signal);if(!ended)throw Error('Không thể hoàn tất ZIP.');
+  zip.end();await flush(true);check(options.signal);if(!ended)throw Error('Không thể hoàn tất ZIP.');
   const result=await sink.finish('application/zip');finished=true;
   if(options.signal?.aborted){await result.dispose();check(options.signal)}
   return {...result,name:basename(m)+'.zip',format:'zip'}
  }finally{if(!finished){zip.terminate();await sink.abort()}}
 }
-/** Re-verifies every checkpoint through store.getPart; no partial result is
- * exposed, even on cancellation, stale manifest or corrupted stage. */
+/** Hold one authoritative read transaction, re-verify every part before it
+ * enters the result sink; no partial result on cancellation or corruption. */
 export async function exportLargeResult(store:LocalJobStore,m:JobManifest,options:ExportOptions):Promise<LargeDownload>{
  check(options.signal);if(!exportId.test(m.id)||!supported(m))throw Error('Công việc chưa hoàn tất hoặc không được hỗ trợ.');
- if(options.mode!=='archive'&&['ocr-txt','native-txt'].includes(m.kind))return streamText(store,m,options);
- if(options.mode!=='archive'&&canMergeLargeRaster(m,options.device)){
-  // Actual merge failures are not all equivalent; do not mask integrity or
-  // permissions errors under a ZIP fallback. Only the explicit budget result
-  // can switch output format automatically.
-  try{return await mergeRaster(store,m,options)}catch(e){
-   check(options.signal);if(!(e instanceof Error)||e.message!=='Bản PDF tổng vượt ngân sách bộ nhớ.')throw e;
-   return {...await streamArchive(store,m,options),combinedPdfFallback:true}
+ return withVerifiedExportParts(store,m,async readPart=>{
+  if(options.mode!=='archive'&&['ocr-txt','native-txt'].includes(m.kind))return streamText(readPart,m,options);
+  if(options.mode!=='archive'&&canMergeLargeRaster(m,options.device)){
+   try{return await mergeRaster(readPart,m,options)}catch(e){
+    check(options.signal);if(!(e instanceof Error)||e.message!=='Bản PDF tổng vượt ngân sách bộ nhớ.')throw e;
+    return {...await streamArchive(readPart,m,options),combinedPdfFallback:true}
+   }
   }
- }
- return {...await streamArchive(store,m,options),combinedPdfFallback:m.kind==='raster-pdf'&&options.mode!=='archive'}
+  return {...await streamArchive(readPart,m,options),combinedPdfFallback:m.kind==='raster-pdf'&&options.mode!=='archive'}
+ },options.signal)
 }

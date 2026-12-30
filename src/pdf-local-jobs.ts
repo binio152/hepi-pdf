@@ -113,11 +113,13 @@ async function readManifest(backend:JobBackend):Promise<JobManifest|null>{
  return validateJobManifest(v)
 }
 async function writeManifest(backend:JobBackend,m:JobManifest){await backend.write(MANIFEST,new Blob([JSON.stringify(m)],{type:'application/json'}))}
-async function verifiedPart(backend:JobBackend,m:JobManifest,index:number):Promise<Blob>{
+async function verifiedPart(backend:JobBackend,m:JobManifest,index:number,signal?:AbortSignal):Promise<Blob>{
+ checkAbort(signal)
  const expected=m.parts[index]
  if(!Number.isInteger(index)||index<0||!expected)fail('Đoạn chưa được lưu.')
  const blob=await backend.read(partName(m.id,index))
- if(!blob||blob.size!==expected.size||await fingerprintSource(blob)!==expected.sha256)fail('Một đoạn đã lưu bị thiếu hoặc hỏng. Không thể tải xuống hoặc tiếp tục; hãy xóa tiến trình và làm lại.')
+ if(!blob||blob.size!==expected.size||await fingerprintSource(blob,signal)!==expected.sha256)fail('Một đoạn đã lưu bị thiếu hoặc hỏng. Không thể tải xuống hoặc tiếp tục; hãy xóa tiến trình và làm lại.')
+ checkAbort(signal)
  // OPFS files have no reliable MIME metadata. Use verified manifest's type.
  return blob.type===expected.type?blob:blob.slice(0,blob.size,expected.type)
 }
@@ -134,6 +136,18 @@ function storeWithTransaction(kind:()=>JobBackend['kind'],transaction:Transactio
    return verifiedPart(b,current,index)
   })
  }
+}
+/** Hold the same exclusive job lock for an entire export, validate its exact
+ * authoritative manifest once, then verify and stream each part sequentially.
+ * No raw source, extra cache or aggregate of part blobs is retained. A competing
+ * tab cannot replace/delete the job while an output is being assembled. */
+export async function withVerifiedExportParts<T>(store:LocalJobStore,manifest:JobManifest,fn:(readPart:(index:number)=>Promise<Blob>)=>Promise<T>,signal?:AbortSignal):Promise<T>{
+ validateJobManifest(manifest);checkAbort(signal);
+ return store.transaction(async backend=>{
+  checkAbort(signal);const current=await readManifest(backend);
+  if(!current||current.id!==manifest.id||current.createdAt!==manifest.createdAt||!sameIdentity(current,manifest)||current.parts.length!==manifest.parts.length||!current.parts.every((p,i)=>samePart(p,manifest.parts[i])))fail('Tiến trình đã thay đổi. Hãy tải lại trạng thái.');
+  return fn(index=>verifiedPart(backend,current,index,signal));
+ })
 }
 export function createJobStore(backend:JobBackend,lock:Lock):LocalJobStore{
  const transaction:Transaction=fn=>lock(()=>fn(backend))
