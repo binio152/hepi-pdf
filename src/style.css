@@ -384,3 +384,7 @@
 @media(max-width:900px){
  .phone-review-list{max-height:min(30dvh,240px)}
 }
+/* Desktop-only rectangle selection begins in empty page-list gutter, while
+   dragging a thumbnail itself retains normal reorder behavior. */
+.page-marquee{position:fixed;pointer-events:none;z-index:1000;border:1px solid #2563eb;background:#2563eb22}
+@media(pointer:fine){.page-list{user-select:none}.page-list .thumb{user-select:none}}

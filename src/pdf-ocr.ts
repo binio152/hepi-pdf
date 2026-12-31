@@ -129,7 +129,7 @@ export const MAX_PHONE_OCR_PAGES=OCR_PAGE_LIMIT;
 export type OcrWordBox={text:string;x:number;y:number;width:number;height:number};
 export type OcrWordLine=OcrWordBox[];
 export type OcrWordOptions=OcrOptions&{
- pages:readonly number[];rotationByPage?:Readonly<Record<number,number>>;
+ pages:readonly number[];regionsByPage?:Readonly<Record<number,readonly {x:number;y:number;width:number;height:number}[]>>;rotationByPage?:Readonly<Record<number,number>>;
  onPage:(pageIndex:number,lines:OcrWordLine[])=>void;
 };
 /** One-page-at-a-time OCR geometry for redaction. Word text is delivered only
@@ -145,17 +145,24 @@ export async function ocrPdfWordLines(doc:PDFDocumentProxy,options:OcrWordOption
    try{
     const rendered=await renderPageCanvas(doc,index,{scale:3,maxPixels:profile.maxPixels,rotation:options.rotationByPage?.[index],signal:options.signal});canvas=rendered.canvas;
     checkAbort(options.signal);enhanceOcrCanvas(canvas,options.enhance);checkAbort(options.signal);
-    const {data}=await race(worker.recognize(canvas,{}, {text:true,blocks:true}));
-    checkAbort(options.signal);
     const lines:OcrWordLine[]=[];
-    for(const block of data.blocks??[])for(const paragraph of block.paragraphs??[])for(const line of paragraph.lines??[]){
-     const words:OcrWordBox[]=[];
-     for(const word of line.words??[]){
-      const b=word.bbox;
-      if(!word.text||!b||![b.x0,b.x1,b.y0,b.y1].every(Number.isFinite)||b.x1<=b.x0||b.y1<=b.y0)continue;
-      words.push({text:word.text,x:Math.max(0,b.x0/canvas.width),y:Math.max(0,b.y0/canvas.height),width:Math.min(1,(b.x1-b.x0)/canvas.width),height:Math.min(1,(b.y1-b.y0)/canvas.height)});
-     }
-     if(words.length)lines.push(words);
+    const regions=options.regionsByPage?.[index]??[{x:0,y:0,width:1,height:1}];
+    for(const region of regions){
+     checkAbort(options.signal);let crop:HTMLCanvasElement|undefined;
+     const x=Math.max(0,Math.floor(region.x*canvas.width)),y=Math.max(0,Math.floor(region.y*canvas.height)),w=Math.min(canvas.width-x,Math.ceil(region.width*canvas.width)),h=Math.min(canvas.height-y,Math.ceil(region.height*canvas.height));
+     if(w<=0||h<=0)throw Error('Vùng ảnh OCR không hợp lệ.');
+     try{
+      let target=canvas;if(x||y||w!==canvas.width||h!==canvas.height){crop=document.createElement('canvas');crop.width=w;crop.height=h;const ctx=crop.getContext('2d');if(!ctx)throw Error('Không thể dựng vùng ảnh OCR.');ctx.drawImage(canvas,x,y,w,h,0,0,w,h);target=crop}
+      const {data}=await race(worker.recognize(target,{}, {text:true,blocks:true}));checkAbort(options.signal);
+      for(const block of data.blocks??[])for(const paragraph of block.paragraphs??[])for(const line of paragraph.lines??[]){
+       const words:OcrWordBox[]=[];
+       for(const word of line.words??[]){const b=word.bbox;
+        if(!word.text||!b||![b.x0,b.x1,b.y0,b.y1].every(Number.isFinite)||b.x1<=b.x0||b.y1<=b.y0)continue;
+        words.push({text:word.text,x:Math.max(0,(x+b.x0)/canvas.width),y:Math.max(0,(y+b.y0)/canvas.height),width:Math.min(1,(b.x1-b.x0)/canvas.width),height:Math.min(1,(b.y1-b.y0)/canvas.height)});
+       }
+       if(words.length)lines.push(words);
+      }
+     }finally{if(crop)crop.width=crop.height=1}
     }
     options.onPage(index,lines);processed.push(index);
    }catch(error){checkAbort(options.signal);failed.push(index)}

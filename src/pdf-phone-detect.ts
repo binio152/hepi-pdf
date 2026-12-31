@@ -1,4 +1,5 @@
 import type {PDFDocumentProxy} from 'pdfjs-dist';
+import {planImageOcr} from './pdf-ocr-regions.ts';
 import type {OcrWordLine} from './pdf-ocr.ts';
 import {OCR_PAGE_LIMIT,NATIVE_SCAN_LIMIT,orderedScanPages,scanSequential,type ScanBatch} from './pdf-scan-batches.ts';
 import {checkAbort,normalizeRotation} from './pdf-render-math.ts';
@@ -26,6 +27,8 @@ export type PhoneDetectOptions={
  rotationByPage?:Readonly<Record<number,number>>;
  /** When enabled, OCR every selected page (including mixed text + images). */
  ocrAllSelected?:boolean;
+ /** Detect raster image placements even when native text is plentiful. */
+ autoImageRegions?:boolean;
  selection?:SensitiveSelection;
 };
 const MAX_PHONE_OCR=OCR_PAGE_LIMIT;
@@ -66,7 +69,7 @@ export async function detectSensitiveFields(doc:PDFDocumentProxy,options:PhoneDe
  checkAbort(options.signal);
  const pages=orderedScanPages(options.pages??Array.from({length:doc.numPages},(_,index)=>index),doc.numPages,options.scanImages?MAX_PHONE_OCR:NATIVE_SCAN_LIMIT);
  const result:PhoneDetection={candidates:[],textPages:[],scannedPages:[],skippedScanPages:[],warnings:[]};
- const likelyScan:number[]=[];let done=0;const fullProgress=pages.length*(options.scanImages&&options.ocrAllSelected?2:1);
+ const likelyScan:number[]=[],regionsByPage:Record<number,Rect[]>={};let done=0;const ops=options.autoImageRegions?(await import('pdfjs-dist/legacy/build/pdf.mjs')).OPS:undefined;const fullProgress=pages.length*(options.scanImages&&options.ocrAllSelected?2:1);
  await scanSequential(pages,async(pageIndex)=>{
   checkAbort(options.signal);
   let page:Awaited<ReturnType<PDFDocumentProxy['getPage']>>|undefined;
@@ -82,7 +85,11 @@ export async function detectSensitiveFields(doc:PDFDocumentProxy,options:PhoneDe
    // Sparse text layers may be overlaid on an image even when one native
    // phone is found. Optional OCR can find more; overlap dedup prefers
    // the actual text layer if they describe the same physical area.
-   if(letters<24||options.ocrAllSelected)likelyScan.push(pageIndex);
+   if(options.scanImages&&options.autoImageRegions&&ops){
+    let plan:ReturnType<typeof planImageOcr>;
+    try{const list=await page.getOperatorList();checkAbort(options.signal);plan=planImageOcr(letters,list.fnArray,list.argsArray,ops,viewport)}catch(error){checkAbort(options.signal);plan={kind:'full',regions:[]}}
+    if(plan.kind!=='none'){likelyScan.push(pageIndex);if(plan.kind==='regions')regionsByPage[pageIndex]=plan.regions}
+   }else if(letters<24||options.ocrAllSelected)likelyScan.push(pageIndex);
    if(!options.scanImages||!likelyScan.includes(pageIndex))options.onPageComplete?.(pageIndex,matches);
   }catch(error){checkAbort(options.signal);likelyScan.push(pageIndex)}
   finally{page?.cleanup()}
@@ -92,7 +99,7 @@ export async function detectSensitiveFields(doc:PDFDocumentProxy,options:PhoneDe
   const selected=likelyScan;
   try{
    const {ocrPdfWordLines}=await import('./pdf-ocr.ts');
-   const ocr=await ocrPdfWordLines(doc,{pages:selected,rotationByPage:options.rotationByPage,signal:options.signal,language:'eng+vie',onStatus:options.onStatus,batchSize:options.batchSize,onBatch:options.onBatch,
+   const ocr=await ocrPdfWordLines(doc,{pages:selected,regionsByPage,rotationByPage:options.rotationByPage,signal:options.signal,language:'eng+vie',onStatus:options.onStatus,batchSize:options.batchSize,onBatch:options.onBatch,
     onPage:(index,lines)=>{for(const candidate of ocrCandidates(index,lines,selection)){const duplicate=result.candidates.find(existing=>existing.pageIndex===index&&existing.source==='text'&&existing.field===candidate.field&&overlapFraction(existing,candidate)>.65);if(!duplicate)result.candidates.push(candidate);else if(duplicate.x>candidate.x||duplicate.y>candidate.y||duplicate.x+duplicate.width<candidate.x+candidate.width||duplicate.y+duplicate.height<candidate.y+candidate.height){const bounds=union([duplicate,candidate]);if(bounds)Object.assign(duplicate,bounds)}}options.onPageComplete?.(index,result.candidates.filter(c=>c.pageIndex===index).sort((a,b)=>a.y-b.y||a.x-b.x))},
     onProgress:(count,total)=>options.onProgress?.(pages.length+count,pages.length+total)});
    result.scannedPages.push(...ocr.processed);result.skippedScanPages.push(...ocr.failed);
