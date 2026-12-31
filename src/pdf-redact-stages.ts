@@ -8,7 +8,7 @@ export type ReviewedChunkRef<T>={range:StageRange;pages:readonly T[];size:number
 type ReviewedChunkInput<T>=ReviewedChunk<T>|ReviewedChunkRef<T>;
 const chunkSize=<T>(chunk:ReviewedChunkInput<T>)=>'blob'in chunk?chunk.blob.size:chunk.size;
 export function stageRanges(pageCount:number,stageSize:number):StageRange[]{
- if(!Number.isInteger(pageCount)||pageCount<1||pageCount>STAGE_MAX_PAGES||![5,10,20,25,50].includes(stageSize))throw Error('Số trang hoặc cỡ lô không hợp lệ.');
+ if(!Number.isInteger(pageCount)||pageCount<1||pageCount>STAGE_MAX_PAGES||![1,2,5,10,20,25,50].includes(stageSize))throw Error('Số trang hoặc cỡ lô không hợp lệ.');
  return Array.from({length:Math.ceil(pageCount/stageSize)},(_,i)=>({start:i*stageSize,end:Math.min(pageCount,(i+1)*stageSize)}));
 }
 /** Only a fully reviewed final output for the exact immutable page array

@@ -17,9 +17,12 @@ test('large eligible operations select staged processing, small and whole-docume
 });
 test('large security jobs choose automatic review plan by device, never bypass review',()=>{
  assert(automaticSecureStage(base.bytes,350,base.device));
- assert(!automaticSecureStage(base.bytes,5,base.device));
+ assert(!automaticSecureStage(1*1024*1024,5,base.device));
+ assert(automaticSecureStage(base.bytes,5,base.device)); // dense PDF even with few pages.
  assert(automaticSecureStage(50*1024*1024,10,base.device));
- assert(!automaticSecureStage(50*1024*1024,10,{mobile:false,memory:8}));
+ assert(automaticSecureStage(50*1024*1024,10,{mobile:false,memory:8})); // high bytes/page, even on PC.
+ assert(!automaticSecureStage(5*1024*1024,10,{mobile:false,memory:8}));
+ assert(automaticSecureStage(8*1024*1024,11,{mobile:true,memory:4}));
 });
 test('automatic draft job flags previous option or operation without treating it as current',()=>{
  const hash='a'.repeat(64),job:JobManifest={version:1,id:'00000000-0000-4000-8000-000000000001',createdAt:1,kind:'ocr-txt',source:hash,params:hash,units:[[0],[1]],parts:[]};

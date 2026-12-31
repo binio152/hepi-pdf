@@ -19,7 +19,9 @@ export function automaticStageKind(r:AutoStageRequest):LargeKind|null{
  if(r.mode==='images'&&r.compression==='scan')return 'raster-pdf';
  return null;
 }
-export function automaticSecureStage(bytes:number,pages:number,device:DeviceBudget){
- const size=secureStageSize(bytes,pages,device.memory,device.mobile);
- return pages>size*2||bytes>(device.mobile||(device.memory??8)<=4?40:80)*MiB;
+export function automaticSecureStage(bytes:number,pages:number,device:DeviceBudget,mixedEdits=false){
+ const size=secureStageSize(bytes,pages,device.memory,device.mobile,mixedEdits);
+ // Beyond one comfortable raster part, use durable stages instead of a
+ // direct export that could exhaust its in-memory output budget.
+ return pages>size||bytes>(device.mobile||(device.memory??8)<=4?40:80)*MiB;
 }

@@ -16,10 +16,10 @@ export async function preflightAutomaticSecure<T extends SecureIdentityPage>(pag
   checkAbort(signal);
   const selected=pages.slice(range.start,range.end),previous=saved?.parts.find(p=>p.range.start===range.start&&p.range.end===range.end);
   const memory=chunks.find(p=>p.range.start===range.start);
-  if(memory&&!chunkCurrent(memory,pages)&&!previous)throw Error('Đoạn '+(range.start+1)+'–'+range.end+' đã đổi. Rà và xác nhận riêng đoạn này trước khi xuất tự động.');
+  if(memory&&!chunkCurrent(memory,pages)&&!previous)throw Error('Đoạn '+(range.start+1)+'–'+range.end+' đã đổi. Khôi phục đúng kế hoạch hoặc dọn tiến trình rồi xuất lại.');
   if(previous){
    const plan=await securePlanIdentity(selected,range,hashes,signal),action=secureResumeAction(previous,plan,selected.some(p=>p.overlays.some(a=>a.kind==='cover')));
-   if(action!=='reuse')throw Error('Đoạn '+(range.start+1)+'–'+range.end+' không khớp vùng che hoặc bản đã lưu. Khôi phục đúng kế hoạch hoặc rà/xác nhận riêng đoạn này; dữ liệu cũ vẫn giữ.');
+   if(action!=='reuse')throw Error('Đoạn '+(range.start+1)+'–'+range.end+' không khớp vùng che hoặc bản đã lưu. Khôi phục đúng kế hoạch hoặc dọn tiến trình rồi xuất lại; dữ liệu cũ vẫn giữ.');
   }
  }
  checkAbort(signal);

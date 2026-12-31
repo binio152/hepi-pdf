@@ -8,17 +8,35 @@ export const SECURE_JOB_VERSION=1;
 export type SecureIdentityPage={source?:{bytes:Uint8Array};index:number;rotation:number;width:number;height:number;crop?:{left:number;top:number;right:number;bottom:number};overlays:readonly (Overlay&{id?:string})[]};
 export type SecurePartMeta={range:StageRange;plan:string;digest:string;bytes:number;hasMask:boolean};
 export const digestPattern=/^[a-f0-9]{64}$/;
-export function secureStageSize(totalBytes:number,pages:number,memory?:number,mobile=false){
- const low=mobile||(typeof memory==='number'&&memory>0&&memory<=4),avg=totalBytes/Math.max(1,pages);
- return low?(avg>MiB||totalBytes>80*MiB?5:10):(avg>2*MiB||totalBytes>200*MiB?10:25);
+/** Conservative raster stage sizes: browser memory is only a coarse hint,
+ * not available RAM. Dense sources and mixed edits use smaller, durable parts. */
+const constrainedSecureDevice=(memory?:number,mobile=false)=>mobile||(typeof memory==='number'&&memory>0&&memory<=4);
+export function secureStageSize(totalBytes:number,pages:number,memory?:number,mobile=false,mixedEdits=false){
+ const bytes=Math.max(0,Number.isFinite(totalBytes)?totalBytes:500*MiB),avg=bytes/Math.max(1,pages);
+ const low=constrainedSecureDevice(memory,mobile);
+ if(low){
+  if(avg>4*MiB||bytes>250*MiB)return 1;
+  if(avg>1.5*MiB||bytes>140*MiB)return 2;
+  if(mixedEdits||avg>.4*MiB||bytes>50*MiB)return 5;
+  return 10;
+ }
+ if(avg>6*MiB||bytes>350*MiB)return 2;
+ if(avg>2*MiB||bytes>200*MiB)return 5;
+ if(mixedEdits||avg>.8*MiB||bytes>100*MiB)return 10;
+ if(bytes>50*MiB)return 20;
+ return 25;
 }
-export function localSecureStageSize(totalBytes:number,pages:number){
- const memory=typeof navigator==='undefined'?undefined:(navigator as Navigator&{deviceMemory?:number}).deviceMemory;
- return secureStageSize(totalBytes,pages,memory,typeof matchMedia==='function'&&matchMedia('(max-width:900px), (pointer:coarse)').matches)
+function localSecureDevice(){return {
+ memory:typeof navigator==='undefined'?undefined:(navigator as Navigator&{deviceMemory?:number}).deviceMemory,
+ mobile:typeof matchMedia==='function'&&matchMedia('(max-width:900px), (pointer:coarse)').matches
+}}
+export function localSecureStageSize(totalBytes:number,pages:number,mixedEdits=false){
+ const {memory,mobile}=localSecureDevice();
+ return secureStageSize(totalBytes,pages,memory,mobile,mixedEdits)
 }
-export function secureMergeBudget(memory?:number,mobile=false){return (mobile||(typeof memory==='number'&&memory>0&&memory<=4)?30:80)*MiB}
+export function secureMergeBudget(memory?:number,mobile=false){return (constrainedSecureDevice(memory,mobile)?30:80)*MiB}
 export function localSecureStageBudget(){return localSecureMergeBudget()<=30*MiB?24*MiB:48*MiB}
-export function localSecureMergeBudget(){return secureMergeBudget(typeof navigator==='undefined'?undefined:(navigator as Navigator&{deviceMemory?:number}).deviceMemory,typeof matchMedia==='function'&&matchMedia('(max-width:900px), (pointer:coarse)').matches)}
+export function localSecureMergeBudget(){const {memory,mobile}=localSecureDevice();return secureMergeBudget(memory,mobile)}
 function hex(data:ArrayBuffer){return Array.from(new Uint8Array(data),n=>n.toString(16).padStart(2,'0')).join('')}
 async function hash(data:Uint8Array<ArrayBuffer>){if(!globalThis.crypto?.subtle)throw Error('Trình duyệt không hỗ trợ kiểm tra dữ liệu đã lưu.');return hex(await crypto.subtle.digest('SHA-256',data))}
 function canonical(value:unknown):string{

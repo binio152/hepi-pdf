@@ -7,3 +7,9 @@
 @media(prefers-reduced-motion:reduce){.export-progress-indicator{animation:none}}
 .export-progress-actions{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.export-progress-actions .btn{min-height:44px;min-width:128px;justify-content:center}.export-progress-still{animation:none;border-top-color:var(--line,#dce3ed);border-color:var(--accent,#1463df)}.export-progress-error{color:var(--danger,#b91c1c);font-size:.85rem}.export-progress-card .export-progress-note{font-size:.78rem}
 @media(max-width:900px){.export-progress-actions .btn{flex:1;min-width:120px}}
+
+/* Distinguish a rendered page from the durable checkpoint. The lower meter
+   never advances until the stage is saved and verified. */
+.export-progress-card .export-verified progress{height:6px;accent-color:var(--muted,#64748b)}
+.export-progress-card .export-progress-row strong{white-space:nowrap;font-variant-numeric:tabular-nums}
+.export-progress-card progress:not([value]){height:9px}
