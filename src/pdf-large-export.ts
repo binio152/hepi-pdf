@@ -54,8 +54,8 @@ export async function cleanupLargeExportTemps(jobId?:string,now=Date.now()):Prom
 type ExportMode='auto'|'archive';
 type ExportFormat='text'|'pdf'|'zip';
 export type LargeDownload={blob:Blob;name:string;format:ExportFormat;dispose:()=>Promise<void>;combinedPdfFallback?:boolean;temporaryFile?:boolean};
-type Sink={write(bytes:Uint8Array<ArrayBuffer>):Promise<void>;writeSmallBlob?:(blob:Blob)=>Promise<void>;finish(type:string):Promise<{blob:Blob;dispose:()=>Promise<void>;temporaryFile?:boolean}>;abort():Promise<void>};
-type ExportOptions={signal?:AbortSignal;device:DeviceBudget;mode?:ExportMode;onProgress?:(parts:number,total:number)=>void;sinkFactory?:(expectedBytes:number,device:DeviceBudget)=>Promise<Sink>};
+export type ExportSink={write(bytes:Uint8Array<ArrayBuffer>):Promise<void>;writeSmallBlob?:(blob:Blob)=>Promise<void>;finish(type:string):Promise<{blob:Blob;dispose:()=>Promise<void>;temporaryFile?:boolean}>;abort():Promise<void>};
+type ExportOptions={signal?:AbortSignal;device:DeviceBudget;mode?:ExportMode;onProgress?:(parts:number,total:number)=>void;sinkFactory?:(expectedBytes:number,device:DeviceBudget)=>Promise<ExportSink>};
 const cancelled=()=>new DOMException('Đã tạm dừng.','AbortError');
 function check(signal?:AbortSignal){if(signal?.aborted)throw cancelled()}
 export async function readLargePartForDownload(store:LocalJobStore,m:JobManifest,index:number,signal?:AbortSignal){check(signal);const blob=await store.getPart(m,index);check(signal);return blob}
@@ -69,13 +69,13 @@ export function canMergeLargeRaster(m:JobManifest,d:DeviceBudget){
  // Limit both source-size and page count conservatively; ZIP always available.
  return m.kind==='raster-pdf'&&supported(m)&&sum(m)<=(constrained(d)?12:32)*MiB&&pages(m)<=(constrained(d)?500:900)
 }
-function boundedMemorySink(expected:number,device:DeviceBudget):Sink{
+function boundedMemorySink(expected:number,device:DeviceBudget):ExportSink{
  const limit=memBudget(device);if(expected>limit)throw Error('Trình duyệt không có kho đĩa tạm OPFS đủ an toàn cho một tệp lớn. Các phần đã lưu vẫn còn; hãy tải từng phần hoặc dùng trình duyệt hỗ trợ OPFS.');
  let parts:BlobPart[]=[],total=0,done=false;
  return {async write(bytes){if(done)throw Error('Tệp xuất đã đóng.');total+=bytes.byteLength;if(total>limit)throw Error('Tệp xuất vượt ngân sách bộ nhớ. Các phần đã lưu vẫn còn.');parts.push(bytes.slice())},
  async finish(type){done=true;const blob=new Blob(parts,{type});parts=[];return{blob,dispose:async()=>{}}},async abort(){done=true;parts=[]}}
 }
-async function defaultSink(expected:number,device:DeviceBudget,jobId:string):Promise<Sink>{
+export async function defaultSink(expected:number,device:DeviceBudget,jobId:string):Promise<ExportSink>{
  // OPFS data is local only. Use unique temp paths; do not persist source,
  // job plans or raw OCR intermediary buffers in the export directory.
  if(typeof navigator!=='undefined'&&navigator.storage?.getDirectory&&typeof navigator.locks?.request==='function'){
@@ -109,7 +109,7 @@ async function defaultSink(expected:number,device:DeviceBudget,jobId:string):Pro
 async function* readChunks(blob:Blob,signal?:AbortSignal){
  for(let offset=0;offset<blob.size;offset+=CHUNK){check(signal);yield new Uint8Array(await blob.slice(offset,offset+CHUNK).arrayBuffer())}
 }
-async function writeBlob(sink:Sink,blob:Blob,signal?:AbortSignal){for await(const chunk of readChunks(blob,signal)){check(signal);await sink.write(chunk)}}
+async function writeBlob(sink:ExportSink,blob:Blob,signal?:AbortSignal){for await(const chunk of readChunks(blob,signal)){check(signal);await sink.write(chunk)}}
 const basename=(m:JobManifest)=>m.kind==='ocr-txt'?'hepi-ocr':m.kind==='native-txt'?'hepi-text':m.kind==='pdf-images'?'hepi-anh':m.kind==='native-split'?'hepi-pdf-tach':'hepi-pdf-nen';
 async function streamText(readPart:(index:number)=>Promise<Blob>,m:JobManifest,options:ExportOptions):Promise<LargeDownload>{
  const expected=sum(m)+2*m.parts.length;if(expected>MAX_TEXT_BYTES)throw Error('TXT tổng vượt giới hạn an toàn 512 MiB. Tải từng phần đã lưu.');

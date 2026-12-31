@@ -13,3 +13,4 @@
 .export-progress-card .export-verified progress{height:6px;accent-color:var(--muted,#64748b)}
 .export-progress-card .export-progress-row strong{white-space:nowrap;font-variant-numeric:tabular-nums}
 .export-progress-card progress:not([value]){height:9px}
+.export-progress-indicator.export-progress-complete{display:grid;place-items:center;border-color:#16834b;color:#16834b;background:#16834b13;animation:none;font-weight:700;font-size:22px;line-height:1}

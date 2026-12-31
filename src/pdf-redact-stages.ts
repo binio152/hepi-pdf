@@ -5,7 +5,7 @@ export const STAGE_MAX_BYTES=150*1024*1024,STAGE_MAX_PAGES=1500;
 export type StageRange={start:number;end:number}; // zero-based, end exclusive
 export type ReviewedChunk<T>={range:StageRange;pages:readonly T[];blob:Blob};
 export type ReviewedChunkRef<T>={range:StageRange;pages:readonly T[];size:number;readBlob:()=>Promise<Blob>};
-type ReviewedChunkInput<T>=ReviewedChunk<T>|ReviewedChunkRef<T>;
+export type ReviewedChunkInput<T>=ReviewedChunk<T>|ReviewedChunkRef<T>;
 const chunkSize=<T>(chunk:ReviewedChunkInput<T>)=>'blob'in chunk?chunk.blob.size:chunk.size;
 export function stageRanges(pageCount:number,stageSize:number):StageRange[]{
  if(!Number.isInteger(pageCount)||pageCount<1||pageCount>STAGE_MAX_PAGES||![1,2,5,10,20,25,50].includes(stageSize))throw Error('Số trang hoặc cỡ lô không hợp lệ.');
@@ -47,7 +47,7 @@ export async function mergeReviewedChunks<T>(chunks:readonly ReviewedChunkInput<
 }
 
 /** Parse one internally generated stage to reject source/text/object-bearing PDFs. */
-export async function validateReviewedRaster(blob:Blob,pageCount:number,signal?:AbortSignal,visit?:(image:Uint8Array,width:number,height:number)=>Promise<void>){
+export async function validateReviewedRaster(blob:Blob,pageCount:number,signal?:AbortSignal,visit?:(image:Uint8Array,width:number,height:number,info:{pixelWidth:number;pixelHeight:number;colorSpace:string;bits:number})=>Promise<void>){
  checkAbort(signal);if(!blob.size||blob.size>STAGE_MAX_BYTES)throw Error('Đoạn ảnh vượt giới hạn bộ nhớ.');
  const {PDFDocument,PDFName,PDFDict,PDFStream,PDFRawStream,PDFArray,PDFRef,PDFObject,decodePDFRawStream}=await import('pdf-lib');
   const src=await PDFDocument.load(await blob.arrayBuffer(),{updateMetadata:false});
@@ -87,7 +87,11 @@ export async function validateReviewedRaster(blob:Blob,pageCount:number,signal?:
    // This does not rerender or recompress the reviewed stage.
    const {width,height}=page.getSize();
    if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0||page.node.Annots()?.size())throw Error('Kích thước trang ảnh đã che không hợp lệ.');
-   if(visit)await visit(image.getContents(),width,height);
+   if(visit){
+    const pixelWidth=Number(image.dict.get(key('Width'))?.toString()),pixelHeight=Number(image.dict.get(key('Height'))?.toString()),bits=Number(image.dict.get(key('BitsPerComponent'))?.toString()),colorSpace=image.dict.get(key('ColorSpace'))?.toString()??'';
+    if(!Number.isSafeInteger(pixelWidth)||!Number.isSafeInteger(pixelHeight)||pixelWidth<=0||pixelHeight<=0||bits!==8||!['/DeviceRGB','/DeviceGray'].includes(colorSpace))throw Error('Thông số ảnh JPEG không hỗ trợ ghép an toàn.');
+    await visit(image.getContents(),width,height,{pixelWidth,pixelHeight,bits,colorSpace});
+   }
    checkAbort(signal);
   }
 }
